@@ -1,4 +1,5 @@
 
+-- waf-engine-version: 1.7.1
 local json = require "cjson"
 local ngx_match = ngx.re.find
 
@@ -252,10 +253,14 @@ local function waf_get_args()
         C:return_html(config['get']['status'], get_html)
         return true
     end
-    if C:ngx_match_list(vuln_rules, params['uri_request_args']) then
-        C:write_log('scan','vuln_args')
-        C:return_html(config['get']['status'], get_html)
-        return true
+    -- vuln 规则（日志与统计归类为 scan）必须受「常见扫描器」开关控制，
+    -- 否则用户关掉 scan 后仍会被 vuln.json 拦截，日志里也持续冒出关不掉的 scan 记录。
+    if config['scan']['open'] and C:is_site_config('scan') then
+        if C:ngx_match_list(vuln_rules, params['uri_request_args']) then
+            C:write_log('scan','vuln_args')
+            C:return_html(config['get']['status'], get_html)
+            return true
+        end
     end
     return false
 end
@@ -400,7 +405,10 @@ end
 
 local function waf_user_agent()
     -- user_agent 过滤
-    -- if not config['user-agent']['open'] or not C:is_site_config('user-agent') then return false end
+    -- 开关曾被打上注释 → 面板上的「UA」复选框（全局与站点级）完全无效，
+    -- 程序化客户端（python-requests / Go-http-client / okhttp 等）会被无条件拦截。
+    -- 这里恢复开关归属：curl 防护由 waf_curl 的 curl_protection 单独控制，不受影响。
+    if not config['user-agent']['open'] or not C:is_site_config('user-agent') then return false end
 
     -- C:D("waf_user_agent;user_agent_rules:"..json.encode(user_agent_rules)..",ua:"..tostring(params['request_header']['user-agent']))
     if C:ngx_match_list(user_agent_rules, params['request_header']['user-agent']) then
@@ -549,7 +557,7 @@ local function is_open_waf_cc_increase()
             return true
         end
 
-        if site_config[server_name] and site_config[server_name]['safe_verify']['open'] then
+        if site_config[server_name] and type(site_config[server_name]['safe_verify']) == 'table' and site_config[server_name]['safe_verify']['open'] then
             if cpu_percent >= site_config[server_name]['safe_verify']['cpu'] then
                 return true
             end
@@ -653,10 +661,13 @@ local function waf_url()
         C:return_html(config['get']['status'], get_html)
         return true
     end
-    if C:ngx_match_list(vuln_rules, params["uri"]) then
-        C:write_log('scan','vuln_url')
-        C:return_html(config['get']['status'], get_html)
-        return true
+    -- 同上：vuln 规则由 scan 开关统管，与 GET 开关解耦
+    if config['scan']['open'] and C:is_site_config('scan') then
+        if C:ngx_match_list(vuln_rules, params["uri"]) then
+            C:write_log('scan','vuln_url')
+            C:return_html(config['get']['status'], get_html)
+            return true
+        end
     end
     return false
 end
@@ -831,10 +842,13 @@ local function waf_post()
         C:return_html(config['post']['status'], post_html)
         return true
     end
-    if C:ngx_match_list(vuln_rules, data_str) then
-        C:write_log('scan','vuln_post')
-        C:return_html(config['post']['status'], post_html)
-        return true
+    -- 同上：POST 正文中的 vuln 规则由 scan 开关统管
+    if config['scan']['open'] and C:is_site_config('scan') then
+        if C:ngx_match_list(vuln_rules, data_str) then
+            C:write_log('scan','vuln_post')
+            C:return_html(config['post']['status'], post_html)
+            return true
+        end
     end
     return false
 end
@@ -867,8 +881,9 @@ local function post_X_Forwarded()
 end
 
 local function url_ext()
-    if site_config[server_name] == nil then return false end
-    for _,rule in ipairs(site_config[server_name]['disable_ext'])
+    local sc = site_config[server_name]
+    if type(sc) ~= 'table' or type(sc['disable_ext']) ~= 'table' then return false end
+    for _,rule in ipairs(sc['disable_ext'])
     do
         if C:ngx_match_string("\\."..rule.."$", params['uri'],'url_ext') then
             if rule == "php" then
@@ -886,7 +901,9 @@ end
 local function disable_upload_ext(ext)
     if not ext then return false end
     local ext = string.lower(ext)
-    if C:is_key(site_config[server_name]['disable_upload_ext'], ext) then
+    local sc = site_config[server_name]
+    if type(sc) ~= 'table' then return false end
+    if C:is_key(sc['disable_upload_ext'], ext) then
         C:write_log('upload_ext', '上传扩展名黑名单')
         C:return_html(config['other']['status'],other_html)
         return true
@@ -1071,6 +1088,8 @@ local function area_limit(overall_country, server_name, status)
 end
 
 local function waf_404_warning()
+    -- 404 超阈值警告页属于扫描器防护（日志归类 scan），必须受 scan 开关控制
+    if not config['scan']['open'] or not C:is_site_config('scan') then return false end
     local warn_key = "404_warning:" .. params['ip']
     local is_warn = ngx.shared.waf_limit:get(warn_key)
     if is_warn then
@@ -1107,18 +1126,21 @@ local function waf_seo_white()
     end
 
     -- 安全防线：严防黑客利用 SEO 白名单路径携带恶意参数发起注入/漏洞攻击
+    -- 参数侧检查同样尊重站点开关，否则已关闭 GET/扫描器 检测的站点仍会被拦截
+    local get_on = config['get']['open'] and C:is_site_config('get')
+    local scan_on = config['scan']['open'] and C:is_site_config('scan')
     if params['uri_request_args'] and next(params['uri_request_args']) ~= nil then
-        if C:ngx_match_list(args_rules, params['uri_request_args']) then
+        if get_on and C:ngx_match_list(args_rules, params['uri_request_args']) then
             C:write_log('args', 'regular')
             C:return_html(config['get']['status'], get_html)
             return true
         end
-        if C:ngx_match_list(ssrf_rules, params['uri_request_args']) then
+        if get_on and C:ngx_match_list(ssrf_rules, params['uri_request_args']) then
             C:write_log('ssrf', 'ssrf_args')
             C:return_html(config['get']['status'], get_html)
             return true
         end
-        if C:ngx_match_list(vuln_rules, params['uri_request_args']) then
+        if scan_on and C:ngx_match_list(vuln_rules, params['uri_request_args']) then
             C:write_log('scan', 'vuln_args')
             C:return_html(config['get']['status'], get_html)
             return true

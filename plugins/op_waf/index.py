@@ -647,6 +647,13 @@ def cleanUserAgentJsonRule():
     return False
 
 
+# WAF 引擎版本标记：必须与 waf/lua/init.lua、log.lua 首行注释完全一致。
+# 老用户升级时，运行目录（web_conf/nginx/lua）里的 Lua 引擎不会自动更新，
+# 这里用标记做一次幂等的「引擎自愈」，避免"源码已修但线上仍跑旧引擎"。
+WAF_ENGINE_VER = '1.7.1'
+WAF_ENGINE_MARK = 'waf-engine-version: ' + WAF_ENGINE_VER
+
+
 def upgradeRules(raise_err=False):
     """
     老版本平滑升级与规则安全增量合并机制：
@@ -799,13 +806,15 @@ def upgradeRules(raise_err=False):
             except Exception as se:
                 errors.append(f'scan_black.json 合并异常: {se}')
 
-        # 5. 运行时 Lua 核心引擎平滑自愈（自动同步新版 waf_seo_white 底层白名单）
+        # 5. 运行时 Lua 核心引擎平滑自愈
+        #    以首行版本标记为准：运行目录里的引擎与当前插件源码版本不一致时强制重编一次
+        #    （幂等，仅在版本变化时发生），避免开关修复后线上仍跑旧引擎。
         try:
             root_access_dir = yf.getServerDir() + '/web_conf/nginx/lua/access_by_lua_file'
             access_file_dst = root_access_dir + '/opwaf_init.lua'
             if os.path.exists(access_file_dst):
                 cur_lua = yf.readFile(access_file_dst)
-                if isinstance(cur_lua, str) and 'waf_seo_white' not in cur_lua:
+                if isinstance(cur_lua, str) and WAF_ENGINE_MARK not in cur_lua:
                     makeOpDstRunLua(conf_reload=True)
                     modified = True
         except Exception as lue:

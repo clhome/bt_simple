@@ -1216,16 +1216,33 @@ function _M.get_real_ip(self, server_name)
 end
 
 
-function _M.is_site_config(self,cname)
-    local site_config = self.site_config
-    if site_config[server_name] ~= nil then
-        if cname == 'cc' then
-            return site_config[server_name][cname]['open']
-        else
-            return site_config[server_name][cname]
-        end
+-- 站点开关值归一化为布尔。
+-- site.json 中同一开关存在两种历史形态：老站点是布尔(false/true)，
+-- 新站点是建站时从 config.json 拷贝来的对象({open=true, status=200, ps=...})。
+-- 原实现直接 `if site_config[sn][cname] then`，对象恒为真 → 新站点的
+-- GET/POST/UA/COOKIE 开关永远关不掉。
+local function to_open(v, default)
+    if type(v) == 'boolean' then return v end
+    if type(v) == 'table' then
+        if v['open'] == nil then return default end
+        return v['open'] and true or false
     end
-    return true
+    if v == nil then return default end
+    return v and true or false
+end
+
+function _M.is_site_config(self,cname)
+    -- 站点名必须取自「当前请求」：init.lua 用 C:get_sn() 解析域名后写入 params.server_name。
+    -- 原实现读的是本文件里从未被赋值的全局 server_name（恒为 nil），
+    -- 于是 site_config[nil] == nil → 恒 return true，
+    -- 面板上所有站点级开关（GET/POST/UA/COOKIE/SCAN/CC/CDN/日志）全部失效。
+    local sn = self.params and self.params['server_name']
+    if sn == nil or sn == '' then sn = self.server_name end
+    local site_config = self.site_config
+    local sc = (site_config and sn) and site_config[sn] or nil
+    -- 域名未纳入面板 / 未匹配到站点配置时，保守地按「开启」处理
+    if type(sc) ~= 'table' then return true end
+    return to_open(sc[cname], true)
 end
 
 function _M.get_boundary(self)
@@ -1244,6 +1261,8 @@ end
 
 
 function _M.is_key(self, arr, key)
+    -- 站点配置可能缺失该字段（老站点增量升级），ipairs(nil) 会抛错并打断整条检查链
+    if type(arr) ~= 'table' then return false end
     for _,v in ipairs(arr) do
         if v == key then
             return true

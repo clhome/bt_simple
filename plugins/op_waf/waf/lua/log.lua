@@ -1,3 +1,4 @@
+-- waf-engine-version: 1.7.1
 local json = require "cjson"
 local __WAF = require "waf_common"
 local C = __WAF:getInstance()
@@ -8,10 +9,22 @@ local config_domains = require "waf_domains"
 
 C:setConfData(config, site_config)
 local server_name = C:get_sn(config_domains)
+-- log_by_lua 阶段没有请求参数表，这里只注入站点名，
+-- 使 C:is_site_config() 能在日志阶段正确解析站点级开关
+C:setParams({ server_name = server_name })
 
 local ok, err = pcall(function()
     local status = ngx.status
     if status ~= 404 then return end
+
+    -- 站点级开关必须被尊重：
+    -- 1. 站点整体关闭时不做任何 404 统计与封锁；
+    -- 2. 404 超阈值属于扫描器防护（日志归类 scan），受 scan 开关控制；
+    -- 3. 封锁写入的 waf_drop_ip 是全局按 IP 生效的，会连累同机其它站点，
+    --    因此不能绕过站点开关无条件触发。
+    if not C:is_site_config('open') then return end
+    if not config['scan']['open'] or not C:is_site_config('scan') then return end
+    local log_on = (config['log'] == true) and C:is_site_config('log')
 
     local uri = tostring(ngx.unescape_uri(ngx.var.uri))
     local ext = string.match(uri, "%.([^%.]+)$")
@@ -84,7 +97,7 @@ local ok, err = pcall(function()
                         user_agent = ngx.var.http_user_agent,
                         time = ngx.time()
                     }
-                    C:log(params, 'scan', reason)
+                    if log_on then C:log(params, 'scan', reason) end
                     C:stats_total('scan', reason)
                 end
             elseif count_1m >= 30 then
@@ -103,7 +116,7 @@ local ok, err = pcall(function()
                         user_agent = ngx.var.http_user_agent,
                         time = ngx.time()
                     }
-                    C:log(params, 'scan', reason)
+                    if log_on then C:log(params, 'scan', reason) end
                     C:stats_total('scan', reason)
                 end
             end
