@@ -1906,9 +1906,12 @@ function wafSelfCheckRender(data) {
         return ok ? '<span style="color:#2d8a39">' + pt('正常') + '</span>'
                   : '<span style="color:#d9534f">' + pt('异常') + '</span>';
     }
+    var sites = d.sites || {};
+    var driftNames = (sites.missing || []).concat(sites.extra || []);
     var rows = '';
     rows += '<tr><td>' + pt('运行引擎') + '</td><td>' + escapeHTML(eng.source || '-') + '</td><td>' + escapeHTML(eng.runtime || pt('未找到')) + '</td><td>' + tag(eng.ok) + '</td></tr>';
     rows += '<tr><td>' + pt('站点配置对比') + '</td><td>' + pt('已同步') + '</td><td>' + (site.ok ? pt('已同步') : pt('不一致')) + '</td><td>' + tag(site.ok) + '</td></tr>';
+    rows += '<tr><td>' + pt('站点列表') + '</td><td colspan="2">' + (sites.ok ? pt('已同步') : pt('不一致') + (driftNames.length ? ': ' + escapeHTML(driftNames.join(', ')) : '')) + '</td><td>' + tag(sites.ok) + '</td></tr>';
     rows += '<tr><td>Nginx</td><td colspan="2">' + escapeHTML(ng.msg || (ng.ok ? pt('正常') : pt('异常'))) + '</td><td>' + tag(ng.ok) + '</td></tr>';
     var html = '<div class="pd15">\
             <div class="divtable">\
@@ -1991,6 +1994,7 @@ function wafSite(){
                     <div class="pd10" style="border-bottom:#eee 1px solid;margin-bottom:8px">\
                         <button class="btn btn-default btn-sm" onclick="wafSelfCheckDialog()">' + pt('配置自检') + '</button>\
                     </div>\
+                    <div id="wafSiteSyncTip"></div>\
                     <div class="lib-con">\
                         <div class="divtable">\
                         <div id="siteCon_fix" style="max-height:580px; overflow:auto;border:#ddd 1px solid">\
@@ -2018,6 +2022,22 @@ function wafSite(){
             </div>';
         $(".soft-man-con").html(con);
         tableFixed("siteCon_fix");
+        wafSiteSyncCheck();
+    });
+}
+
+// 打开站点列表时做一次轻量体检：DB 活跃站点与 domains.json 不一致时给出提示
+function wafSiteSyncCheck() {
+    api.post('site_sync_status', {}, function(data) {
+        var tmp = JSON.parse(data.data);
+        var d = tmp.data || {};
+        if (!tmp.status || d.ok) {
+            $('#wafSiteSyncTip').html('');
+            return;
+        }
+        var names = (d.missing || []).concat(d.extra || []);
+        $('#wafSiteSyncTip').html('<div style="color:#d9534f;padding:6px 0">' + pt('检测到站点变更未同步，请点击配置自检') +
+            (names.length ? '：' + escapeHTML(names.join(', ')) : '') + '</div>');
     });
 }
 

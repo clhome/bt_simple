@@ -764,5 +764,7 @@
  "站点规则开关保存失败": "Échec de l’enregistrement du commutateur de règle",
  "OpenResty 未安装，无法自检!": "OpenResty n’est pas installé ; auto-vérification impossible !",
  "配置自检失败!": "Échec de l’auto-vérification !",
- "拦截扫描器次数:": "Scans bloqués :"
+ "拦截扫描器次数:": "Scans bloqués :",
+ "站点列表": "Liste des sites",
+ "检测到站点变更未同步，请点击配置自检": "Modifications de sites non synchronisées. Lancez l’auto-vérification."
 }

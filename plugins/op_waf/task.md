@@ -205,3 +205,19 @@ op_waf 是基于 OpenResty 和 Lua 编写的 WAF（Web Application Firewall）�
 - `[x]` 任务 5：新增 4 个回归用例（开关独立生效、列表第 8 项为 scan、老站点补键、前端/语言断言）。
 - `[x]` 说明：该开关与 POST 完全同机制 —— 站点整体关、扫描器黑名单（`scan_black`）、vuln 规则（`vuln.json`）与 404 扫描自愈都统一受 `is_site_config('scan')` 控制；引擎侧无新增热路径开销（Lua 早就有该门禁，本次只是把它暴露到列表）。
 
+### 需求 30：站点变更同步链路加固（新建/停用/删域名/hook 丢失）
+- `[x]` 任务 1（A）：`reload()` 由 `opWeb('stop') → 重编 → opWeb('start')` 改为复用
+  `setConfRestartWeb()`（引擎同步 + nginx -t + `nginx -s reload`，失败可见），
+  站点新增/删除/改域名不再导致全站 1~3 秒中断。
+- `[x]` 任务 2（B）：`initSiteInfo()` 引入 `site_archive.json`：停用站点（status=0，
+  不在 domains.json 里）的配置不再被物理删除，重新启用时原样恢复（含 post 开关、
+  站点级 `rule_state`）；站点彻底删除后归档自动清理。
+- `[x]` 任务 3（C）：`web/utils/site.py` 的 `stop()` / `start()` / `delDomain()`
+  补 `runHook('site_cb','update')`（`info.json` 已声明 update→reload_hook），
+  停用再启用、删域名后 WAF 立即与面板一致。
+- `[x]` 任务 4（D）：新增轻量 `site_sync_status`（DB 活跃站点 vs domains.json 漂移），
+  站点列表打开时显示红条提示；`self_check` 增加「站点列表」行，一键修复即消除漂移。
+- `[x]` 任务 5：新增 11 个回归用例（平滑 reload / reload 失败可见 / 归档与恢复 /
+  已删站点归档清理 / 漂移检测 / 自检 / 修复 / site.py hook 覆盖 / info.json 绑定），
+  全量门禁 361 用例 / 4651 test 方法全绿。
+

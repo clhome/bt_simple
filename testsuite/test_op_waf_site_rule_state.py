@@ -30,6 +30,9 @@ LUA_COMMON = os.path.join(PLUGIN, 'waf', 'lua', 'waf_common.lua')
 LUA_INIT = os.path.join(PLUGIN, 'waf', 'lua', 'init.lua')
 LANGS = ['zh-CN', 'zh-TW', 'en', 'de', 'fr', 'it']
 
+#: 夹具用的「数据库」：sites（含 status）+ domain
+DB = {'sites': [], 'domains': {}}
+
 
 def _read(path):
     with io.open(path, encoding='utf-8') as fh:
@@ -102,11 +105,19 @@ class _Fixture(unittest.TestCase):
 
     def setUp(self):
         self.shell_calls[:] = []
+        DB['sites'] = [{'id': 1, 'name': 'token.example.com', 'path': '/tmp/token-site',
+                        'status': '1'}]
+        DB['domains'] = {1: ['token.example.com']}
+        self._write_domains([{'name': 'token.example.com', 'path': '/tmp/token-site',
+                              'domains': ['token.example.com']}])
         self._write_site_json({'token.example.com': {
             'cdn': True, 'log': True, 'open': True, 'post': True, 'get': True,
             'cookie': True, 'cc': True, 'user-agent': True, 'curl_protection': True,
             'scan': {'open': True, 'status': 444, 'ps': '常见扫描器', 'reqfile': ''},
         }})
+        archive = os.path.join(self.server, 'op_waf', 'waf', 'site_archive.json')
+        if os.path.exists(archive):
+            os.remove(archive)
 
     # ---- 夹具工具 ----
     def site_json_path(self):
@@ -117,6 +128,14 @@ class _Fixture(unittest.TestCase):
 
     def _write_site_json(self, data):
         _write(self.site_json_path(), json.dumps(data, ensure_ascii=False, indent=4))
+
+    def _write_domains(self, data):
+        _write(os.path.join(self.server, 'op_waf', 'waf', 'domains.json'),
+               json.dumps(data, ensure_ascii=False, indent=4))
+
+    def _archive(self):
+        p = os.path.join(self.server, 'op_waf', 'waf', 'site_archive.json')
+        return json.loads(_read(p)) if os.path.exists(p) else {}
 
     def call(self, func, args=None, action=None):
         argv = ['index.py', action or func]
@@ -140,15 +159,18 @@ class _Fixture(unittest.TestCase):
 
 
 class _FakeQuery(object):
-    """最小 ORM 桩：只回答 initDomainInfo 需要的站点/域名两张表。"""
+    """最小 ORM 桩：只回答 initDomainInfo / 归档清理需要的站点、域名两张表。"""
 
     def __init__(self, table=None, *a, **k):
         self.table = table
+        self.sql = ''
+        self.params = ()
 
     def field(self, *a, **k):
         return self
 
-    def where(self, *a, **k):
+    def where(self, sql, params=()):
+        self.sql, self.params = sql, params
         return self
 
     def order(self, *a, **k):
@@ -159,9 +181,14 @@ class _FakeQuery(object):
 
     def select(self, *a, **k):
         if self.table == 'sites':
-            return [{'id': 1, 'name': 'token.example.com', 'path': '/tmp/token-site'}]
+            rows = DB['sites']
+            if 'status=?' in self.sql and self.params:
+                rows = [r for r in rows if str(r.get('status', '1')) == str(self.params[0])]
+            return [{'id': r['id'], 'name': r['name'], 'path': r['path']} for r in rows]
         if self.table == 'domain':
-            return [{'name': 'token.example.com'}]
+            pid = self.params[0] if ('pid=?' in self.sql and self.params) else None
+            names = DB['domains'].get(pid, []) if pid is not None else []
+            return [{'name': n} for n in names]
         return []
 
     def execute(self, *a, **k):
@@ -381,3 +408,140 @@ class TestSiteScanColumn(_Fixture):
         for lang in LANGS:
             d = json.loads(_read(os.path.join(PLUGIN, 'lang', lang + '.json')))
             self.assertIn('拦截扫描器次数:', d, '%s 缺少扫描器计数词条' % lang)
+
+
+class TestGracefulReload(_Fixture):
+    """A：站点增删触发的 WAF 重载不得再全站 stop/start。"""
+
+    def test_01_reload_uses_graceful_reload(self):
+        ops = []
+        self.yf.opWeb = lambda m: (ops.append(m) or True)
+        try:
+            res = self.mod.reload()
+        finally:
+            self.yf.opWeb = lambda method: True
+        self.assertEqual('ok', res, res)
+        self.assertNotIn('stop', ops, 'reload() 不得 stop 整个 OpenResty')
+        self.assertNotIn('start', ops, 'reload() 不得 start 整个 OpenResty')
+        kinds = [k for k, _ in self.shell_calls]
+        self.assertIn('t', kinds, 'reload() 未执行 nginx -t')
+        self.assertIn('reload', kinds, 'reload() 未执行 nginx -s reload')
+
+    def test_02_reload_failure_is_visible(self):
+        self.yf.execShell = lambda cmd, *a, **k: (
+            self.shell_calls.append(('t', cmd)) or ('', 'nginx: [emerg] bad'))
+        res = self.mod.reload()
+        self.assertTrue(str(res).startswith('ERROR:'), res)
+
+
+class TestSiteArchive(_Fixture):
+    """B：停用站点不得丢失 WAF 配置，重新启用必须原样恢复。"""
+
+    def _conf(self, post=False):
+        return {'cdn': True, 'log': True, 'open': True, 'post': post, 'get': True,
+                'cookie': True, 'cc': True, 'user-agent': True,
+                'curl_protection': True,
+                'scan': {'open': True, 'status': 444, 'ps': 'x', 'reqfile': ''},
+                'rule_state': {'post': {'3': 0}}}
+
+    def test_01_stop_archives_config(self):
+        self._write_site_json({'token.example.com': self._conf()})
+        DB['sites'][0]['status'] = '0'   # 停用
+        self._write_domains([])          # initDomainInfo 只收 status=1
+        self.mod.initSiteInfo()
+        self.assertNotIn('token.example.com', self.site_json(), '停用站点仍留在生效列表')
+        arch = self._archive()
+        self.assertIn('token.example.com', arch)
+        self.assertFalse(arch['token.example.com']['post'])
+        self.assertEqual({'3': 0}, arch['token.example.com']['rule_state']['post'])
+
+    def test_02_reenable_restores_config(self):
+        self._write_site_json({'token.example.com': self._conf()})
+        DB['sites'][0]['status'] = '0'
+        self._write_domains([])
+        self.mod.initSiteInfo()
+        # 重新启用
+        DB['sites'][0]['status'] = '1'
+        self._write_domains([{'name': 'token.example.com', 'path': '/tmp/token-site',
+                              'domains': ['token.example.com']}])
+        self.mod.initSiteInfo()
+        conf = self.site_json()['token.example.com']
+        self.assertFalse(conf['post'], '重新启用后 post 开关被重置')
+        self.assertEqual({'3': 0}, conf['rule_state']['post'], '重新启用后逐条规则设置丢失')
+        self.assertEqual({}, self._archive(), '恢复后归档应清空')
+
+    def test_03_deleted_site_archive_pruned(self):
+        self._write_site_json({})
+        _write(os.path.join(self.server, 'op_waf', 'waf', 'site_archive.json'),
+               json.dumps({'gone.example.com': self._conf()}, ensure_ascii=False, indent=4))
+        DB['sites'] = []          # 站点已彻底删除
+        self._write_domains([])
+        self.mod.initSiteInfo()
+        self.assertEqual({}, self._archive(), '已删除站点的归档未清理')
+
+
+class TestSiteDrift(_Fixture):
+    """D：DB 站点与 domains.json 漂移必须可见，一键修复后回到同步。"""
+
+    def test_01_drift_detected(self):
+        self._write_domains([])   # 模拟 hook 丢失 / 停用后未同步
+        res = self.body('wafSiteSyncStatus', action='site_sync_status')
+        self.assertTrue(res.get('status'), res)
+        data = res['data']
+        self.assertFalse(data['ok'])
+        self.assertEqual(['token.example.com'], data['missing'])
+
+    def test_02_self_check_includes_sites(self):
+        self._write_domains([])
+        res = self.body('wafSelfCheck', action='self_check')
+        self.assertTrue(res.get('status'), res)
+        self.assertFalse(res['data']['sites']['ok'])
+        self.assertEqual(['token.example.com'], res['data']['sites']['missing'])
+
+    def test_03_repair_fixes_drift(self):
+        self._write_domains([])
+        res = self.body('wafSelfRepair', action='self_repair')
+        self.assertTrue(res.get('status'), res)
+        self.assertTrue(res['data']['sites']['ok'], res['data']['sites'])
+        res2 = self.body('wafSiteSyncStatus', action='site_sync_status')
+        self.assertTrue(res2['data']['ok'])
+
+
+class TestCoreHooks(unittest.TestCase):
+    """C：站点停用/启用/删域名必须通知 site_cb hook（op_waf 才有机会同步）。"""
+
+    SITE_PY = os.path.join(ROOT, 'web', 'utils', 'site.py')
+
+    def _method_calls(self, name):
+        import ast
+        src = _read(self.SITE_PY)
+        tree = ast.parse(src)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef) and node.name == name:
+                calls = []
+                for sub in ast.walk(node):
+                    if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute):
+                        calls.append(sub.func.attr)
+                return calls, ast.get_source_segment(src, node) or ''
+        self.fail('site.py 缺少方法 %s' % name)
+
+    def test_01_stop_start_and_deldomain_notify_hook(self):
+        for fn in ('stop', 'start', 'delDomain'):
+            calls, seg = self._method_calls(fn)
+            self.assertIn('runHook', calls, '%s 未调用 runHook' % fn)
+            self.assertIn("runHook('site_cb', 'update')", seg,
+                          '%s 未用 update 通知 site_cb' % fn)
+
+    def test_02_add_paths_still_notify(self):
+        for fn in ('add', 'addDomain', 'delete'):
+            calls, _seg = self._method_calls(fn)
+            self.assertIn('runHook', calls, '%s 未调用 runHook' % fn)
+
+    def test_03_op_waf_declares_update_hook(self):
+        info = json.loads(_read(os.path.join(PLUGIN, 'info.json')))
+        site_cb = [h for h in info.get('hook', []) if h.get('tag') == 'site_cb']
+        self.assertTrue(site_cb, 'info.json 未声明 site_cb hook')
+        cb = site_cb[0]['site_cb']
+        for action in ('add', 'update', 'delete'):
+            self.assertEqual('reload_hook', cb.get(action, {}).get('func'),
+                             'site_cb.%s 未绑定 reload_hook' % action)

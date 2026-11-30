@@ -696,6 +696,9 @@ class sites(object):
         msg = yf.getInfo('网站[{1}]已被停用!', (site_info['name'],))
         yf.writeLog('网站管理', msg)
         yf.restartWeb()
+        # 站点启停会改变 domains.json 的生效集合（initDomainInfo 只收 status=1），
+        # 必须通知站点 hook（op_waf 等）重新同步，否则停用再启用后防护不生效。
+        self.runHook('site_cb', 'update')
         return yf.returnData(True, 'site.py_msg_d1d7e1')
 
     def start(self, site_id):
@@ -714,6 +717,8 @@ class sites(object):
         msg = yf.getInfo('网站[{1}]已被启用!', (site_info['name'],))
         yf.writeLog('网站管理', msg)
         yf.restartWeb()
+        # 与停用对称：重新启用后要让 op_waf 等 hook 重新纳入该站点
+        self.runHook('site_cb', 'update')
         return yf.returnData(True, 'site.py_msg_d4219e')
 
     def nginxAddDomainFilter(self, site_id, site_name, domain, port):
@@ -814,6 +819,8 @@ class sites(object):
         msg = yf.getInfo('网站[{1}]删除域名[{2}:{3}]成功!', (site_name, domain, port))
         yf.writeLog('网站管理', msg)
         yf.restartWeb()
+        # 删域名同样会改变域名→站点的映射，通知站点 hook 同步（避免旧映射残留）
+        self.runHook('site_cb', 'update')
         return yf.returnData(True, 'site.py_msg_3f4958')
 
     def deleteALlLogs(self, webname):

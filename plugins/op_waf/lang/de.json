@@ -764,5 +764,7 @@
  "站点规则开关保存失败": "Speichern des Site-Regelschalters fehlgeschlagen",
  "OpenResty 未安装，无法自检!": "OpenResty ist nicht installiert; Selbstprüfung nicht möglich!",
  "配置自检失败!": "Selbstprüfung fehlgeschlagen!",
- "拦截扫描器次数:": "Blockierte Scans:"
+ "拦截扫描器次数:": "Blockierte Scans:",
+ "站点列表": "Site-Liste",
+ "检测到站点变更未同步，请点击配置自检": "Site-Änderungen nicht synchronisiert. Bitte Selbstprüfung starten."
 }

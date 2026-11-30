@@ -169,101 +169,132 @@ def initDomainInfo(conf_reload=False):
     yf.writeFile(path_domains, cjson)
 
 
-def initSiteInfo(conf_reload=False):
-    data = []
+SITE_ARCHIVE_NAME = 'site_archive'
 
+
+def _siteConfDefaults():
+    return {'cdn': True, 'log': True, 'open': True, 'curl_protection': True,
+            'cdn_header': ['x-forwarded-for', 'x-real-ip', 'x-forwarded',
+                           'forwarded-for', 'forwarded', 'true-client-ip',
+                           'client-ip', 'ali-cdn-real-ip', 'cdn-src-ip',
+                           'cdn-real-ip', 'cf-connecting-ip', 'x-cluster-client-ip',
+                           'wl-proxy-client-ip', 'proxy-client-ip',
+                           'true-client-ip', 'HTTP_CF_CONNECTING_IP'],
+            'disable_upload_ext': ['php', 'jsp'], 'disable_ext': ['sql']}
+
+
+def _defaultSiteConf(config_contents):
+    """新站点默认配置：各类过滤继承全局 config.json（含 status/ps，详情页要用）"""
+    if not isinstance(config_contents, dict):
+        config_contents = {}
+    tmp = _siteConfDefaults()
+    for key in ('get', 'post', 'user-agent', 'cookie', 'cc', 'retry', 'safe_verify'):
+        if config_contents.get(key) is not None:
+            tmp[key] = config_contents[key]
+    tmp.setdefault('get', True)
+    tmp.setdefault('post', True)
+    tmp.setdefault('scan', config_contents.get('scan') or {'open': True})
+    return tmp
+
+
+def _normalizeSiteConf(conf, config_contents):
+    """站点配置平滑迁移：补齐 scan / curl_protection，清理 allow_curl"""
+    if not isinstance(conf, dict):
+        return _defaultSiteConf(config_contents)
+    if 'scan' not in conf or not isinstance(conf['scan'], (dict, bool)):
+        conf['scan'] = (config_contents or {}).get('scan') or {'open': True}
+    if 'curl_protection' not in conf:
+        if 'allow_curl' in conf:
+            conf['curl_protection'] = not conf['allow_curl']
+        else:
+            conf['curl_protection'] = True
+    conf.pop('allow_curl', None)
+    return conf
+
+
+def _readJsonDict(path):
+    try:
+        raw = yf.readFile(path)
+        if not raw or type(raw) == bool:
+            return {}
+        data = json.loads(raw)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _activeSiteNamesFromDb():
+    """DB 中所有站点名（含停用）；查询失败回 None（不做任何归档清理，宁缺勿删）"""
+    try:
+        rows = yf.M('sites').field('name').select()
+        if not isinstance(rows, list):
+            return None
+        return set(str(r.get('name')) for r in rows
+                   if isinstance(r, dict) and r.get('name'))
+    except Exception as _e:
+        _log.debug('[op_waf] 读取站点列表失败: %s', _e)
+        return None
+
+
+def initSiteInfo(conf_reload=False):
+    """按 domains.json 重建 site.json。
+
+    关键点：站点被「停用」时不会出现在 domains.json 里，如果直接重建就会把该站点
+    的 WAF 配置（POST 开关、站点级逐条规则 rule_state 等）物理删除，重新启用后
+    全部回到默认。这里把停用站点的配置挪到 site_archive.json，重新启用时原样恢复；
+    已删除站点的归档会被清理。
+    """
     path_site = getJsonPath('site')
     path_domains = getJsonPath('domains')
     path_config = getJsonPath('config')
+    path_archive = getJsonPath(SITE_ARCHIVE_NAME)
 
-    config_contents = yf.readFile(path_config)
-    if not config_contents:
-        config_contents = "{}"
-    try:
-        config_contents = json.loads(config_contents)
-    except Exception:
-        config_contents = {}
+    config_contents = _readJsonDict(path_config)
 
     domain_contents = yf.readFile(path_domains)
-    if not domain_contents:
-        domain_contents = "[]"
     try:
-        domain_contents = json.loads(domain_contents)
+        domain_contents = json.loads(domain_contents) if domain_contents and type(domain_contents) != bool else []
     except Exception:
         domain_contents = []
+    if not isinstance(domain_contents, list):
+        domain_contents = []
 
-    try:
-        site_contents = yf.readFile(path_site)
-        if not site_contents:
-            site_contents = "{}"
-    except Exception as e:
-        site_contents = "{}"
+    site_contents = _readJsonDict(path_site)
+    archive = _readJsonDict(path_archive)
 
-    site_contents = json.loads(site_contents)
     site_contents_new = {}
-    for x in range(len(domain_contents)):
-        name = domain_contents[x]['name']
+    active = []
+    for item in domain_contents:
+        if not isinstance(item, dict) or not item.get('name'):
+            continue
+        name = item['name']
         if name in site_contents:
-            site_contents_new[name] = site_contents[name]
-            # 站点级「扫描器/vuln 探测」开关：老站点可能没有 scan 键（早期版本建站），
-            # 缺少时列表/详情都会因 rdata.scan 为空而报错，这里从全局配置平滑补齐。
-            if 'scan' not in site_contents_new[name] or not isinstance(site_contents_new[name]['scan'], (dict, bool)):
-                site_contents_new[name]['scan'] = config_contents.get('scan') or {'open': True}
-            # 兼容老数据的 allow_curl 字段并自动平滑迁移
-            if 'curl_protection' not in site_contents_new[name]:
-                if 'allow_curl' in site_contents_new[name]:
-                    site_contents_new[name]['curl_protection'] = not site_contents_new[name]['allow_curl']
-                    del site_contents_new[name]['allow_curl']
-                else:
-                    site_contents_new[name]['curl_protection'] = True
-            if 'allow_curl' in site_contents_new[name]:
-                del site_contents_new[name]['allow_curl']
+            conf = site_contents[name]
+        elif name in archive:
+            # 停用期间归档：重新启用时恢复原配置（不会丢 rule_state）
+            conf = archive.pop(name)
         else:
-            tmp = {}
-            tmp['cdn'] = True
-            tmp['log'] = True
-            tmp['get'] = True
-            tmp['post'] = True
-            tmp['open'] = True
+            conf = _defaultSiteConf(config_contents)
+        site_contents_new[name] = _normalizeSiteConf(conf, config_contents)
+        active.append(name)
 
-            tmp['cc'] = config_contents['cc']
-            tmp['retry'] = config_contents['retry']
-            tmp['get'] = config_contents['get']
-            tmp['post'] = config_contents['post']
-            tmp['user-agent'] = config_contents['user-agent']
-            tmp['cookie'] = config_contents['cookie']
-            tmp['scan'] = config_contents['scan']
-            tmp['safe_verify'] = config_contents['safe_verify']
-            tmp['curl_protection'] = True
+    active_set = set(active)
+    db_names = _activeSiteNamesFromDb()
 
-            cdn_header = ['x-forwarded-for',
-                          'x-real-ip',
-                          'x-forwarded',
-                          'forwarded-for',
-                          'forwarded',
-                          'true-client-ip',
-                          'client-ip',
-                          'ali-cdn-real-ip',
-                          'cdn-src-ip',
-                          'cdn-real-ip',
-                          'cf-connecting-ip',
-                          'x-cluster-client-ip',
-                          'wl-proxy-client-ip',
-                          'proxy-client-ip',
-                          'true-client-ip',
-                          'HTTP_CF_CONNECTING_IP']
-            tmp['cdn_header'] = cdn_header
+    for name, conf in site_contents.items():
+        if name in active_set:
+            continue
+        if db_names is not None and name not in db_names:
+            continue          # 站点已删除，不再归档
+        archive[name] = conf  # 停用站点：保留配置等待恢复
 
-            disable_upload_ext = ["php", "jsp"]
-            tmp['disable_upload_ext'] = disable_upload_ext
+    if db_names is not None:
+        for name in list(archive):
+            if name not in db_names:
+                archive.pop(name)
 
-            disable_path = ['sql']
-            tmp['disable_ext'] = disable_path
-
-            site_contents_new[name] = tmp
-
-    cjson = yf.getJson(site_contents_new)
-    yf.writeFile(path_site, cjson)
+    yf.writeFile(path_site, yf.getJson(site_contents_new))
+    yf.writeFile(path_archive, yf.getJson(archive))
 
 
 def reconcileWafTotal(total_contents=None, auto_save=True):
@@ -1083,20 +1114,19 @@ def restart():
 
 
 def reload():
+    """重载 WAF 配置：同步运行目录引擎 + 重编规则 + 平滑 reload。
+
+    历史实现是 opWeb('stop') → 重编 → opWeb('start')：站点新增/删除/改域名都会走
+    这里，等于每次站点操作都把整台 OpenResty 全站中断 1~3 秒（而面板在此之前已经
+    restartWeb 过一次）。现在与 setConfRestartWeb 共用同一条「nginx -t + nginx -s
+    reload」路径，失败可见、不再全站闪断。
+    """
     if not hasattr(yf, 'isYufengPanel') or not yf.isYufengPanel():
         return yf.returnJson(False, __import__('base64').b64decode('5oKo55qE6Z2i5p2/546v5aKD5LiN5Yy56YWN77yM6K+36LCo5oWO5L2/55So77yB').decode('utf-8'))
     if not isOpenrestyInstalled():
         return 'ERROR: 请先安装OpenResty'
-    yf.opWeb('stop')
-
-    makeOpDstRunLua(True)
-    autoMakeConfig(True, False)
-
-    elog = yf.getServerDir() + "/openresty/nginx/logs/error.log"
-    if os.path.exists(elog):
-        yf.removeDir(elog)
-
-    yf.opWeb('start')
+    if setConfRestartWeb() is not True:
+        return 'ERROR: 防火墙配置重载失败，请检查 OpenResty 配置及错误日志'
     return 'ok'
 
 
@@ -2525,6 +2555,35 @@ def setSiteRuleState():
                                           'index': idx, 'open': want_open})
 
 
+def _sitesDrift():
+    """DB 活跃站点 vs domains.json 是否漂移（hook 丢失 / 停用后未同步的兜底体检）。
+
+    只读，不修配置；修复走 self_repair（会重编 domains.json/site.json 并 reload）。
+    """
+    res = {'ok': True, 'missing': [], 'extra': [], 'error': ''}
+    try:
+        rows = yf.M('sites').field('name').where('status=?', ('1',)).select()
+        db_names = set(str(r.get('name')) for r in rows
+                       if isinstance(r, dict) and r.get('name'))
+    except Exception as e:
+        res['error'] = '读取站点列表失败: %s' % e
+        return res
+
+    try:
+        raw = yf.readFile(getJsonPath('domains'))
+        dom = json.loads(raw) if raw and type(raw) != bool else []
+        conf_names = set(str(x.get('name')) for x in dom
+                         if isinstance(x, dict) and x.get('name'))
+    except Exception as e:
+        res['error'] = 'domains.json 解析失败: %s' % e
+        return res
+
+    res['missing'] = sorted(db_names - conf_names)
+    res['extra'] = sorted(conf_names - db_names)
+    res['ok'] = not res['missing'] and not res['extra']
+    return res
+
+
 def _readEngineVersion(text):
     """从 Lua 引擎首行版本标记里取版本号"""
     if not isinstance(text, str):
@@ -2591,7 +2650,13 @@ def _selfCheckData():
             'site_lua_found': site_lua_found,
         },
         'nginx': {'ok': bool(config_ok), 'msg': config_msg},
+        'sites': _sitesDrift(),
     }
+
+
+def wafSiteSyncStatus():
+    """站点列表打开时的轻量体检：只比对 DB 与 domains.json，不跑 nginx -t"""
+    return yf.returnJson(True, 'ok', _sitesDrift())
 
 
 def wafSelfCheck():
@@ -3472,6 +3537,8 @@ if __name__ == "__main__":
         print(setSiteRuleState())
     elif func == 'self_check':
         print(wafSelfCheck())
+    elif func == 'site_sync_status':
+        print(wafSiteSyncStatus())
     elif func == 'self_repair':
         print(wafSelfRepair())
     elif func == 'set_cc_conf':
