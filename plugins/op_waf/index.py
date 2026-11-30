@@ -910,6 +910,24 @@ def setConfRestartWeb():
     if rc != 0:
         _log.error('[op_waf] OpenResty reload 失败: %s', err)
         return False
+
+    # 重载后核对运行目录，杜绝「面板已保存、线上仍按旧引擎/旧配置拦截」的假成功：
+    #   1) 运行目录引擎版本必须等于插件源码版本；
+    #   2) 运行目录 waf_site.lua 必须与 site.json 编译结果逐字节一致。
+    try:
+        eng_src = _readEngineVersion(yf.readFile(getPluginDir() + '/waf/lua/init.lua'))
+        eng_run = _readEngineVersion(yf.readFile(
+            yf.getServerDir() + '/web_conf/nginx/lua/access_by_lua_file/opwaf_init.lua'))
+        if not eng_src or eng_run != eng_src:
+            _log.error('[op_waf] 重载后引擎版本不一致: 源码=%s 运行=%s', eng_src, eng_run)
+            return False
+        site_lua = yf.readFile(getServerDir() + '/waf/conf/waf_site.lua')
+        if not isinstance(site_lua, str) or site_lua.strip() != _expectedSiteLuaText().strip():
+            _log.error('[op_waf] 重载后 waf_site.lua 与 site.json 不一致')
+            return False
+    except Exception as e:
+        _log.error('[op_waf] 重载后运行目录校验异常: %s', e)
+        return False
     return True
 
 

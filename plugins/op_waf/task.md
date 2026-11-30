@@ -221,3 +221,12 @@ op_waf 是基于 OpenResty 和 Lua 编写的 WAF（Web Application Firewall）�
   已删站点归档清理 / 漂移检测 / 自检 / 修复 / site.py hook 覆盖 / info.json 绑定），
   全量门禁 361 用例 / 4651 test 方法全绿。
 
+### 需求 31：保存开关后核对运行目录（禁止假成功）
+- `[x]` 任务 1：`setConfRestartWeb()` 在 `nginx -s reload` 之后新增两项运行目录核对：
+  ① 运行目录引擎版本必须等于插件源码版本；② 运行目录 `waf_site.lua` 必须与
+  site.json 的编译结果逐字节一致。任一不符即返回失败，前端不再提示「设置成功」。
+- `[x]` 任务 2：新增 2 个回归用例（模拟引擎未同步 / waf_site.lua 未重编，保存必须报错）。
+- `[x]` 背景：真机上出现「列表开关已关、拦截日志仍按 post 规则拦截」，根因是
+  运行目录引擎/配置没跟上（老版本引擎的 `is_site_config` 恒回 true），而旧实现
+  无论 reload 实际结果如何都回成功，用户完全无从发现。
+

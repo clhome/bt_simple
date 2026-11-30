@@ -545,3 +545,37 @@ class TestCoreHooks(unittest.TestCase):
         for action in ('add', 'update', 'delete'):
             self.assertEqual('reload_hook', cb.get(action, {}).get('func'),
                              'site_cb.%s 未绑定 reload_hook' % action)
+
+
+class TestReloadVerification(_Fixture):
+    """E：保存开关后必须核对运行目录，禁止「面板已保存、线上仍按旧配置拦截」的假成功。"""
+
+    def _runtime_engine(self):
+        return os.path.join(self.server, 'web_conf/nginx/lua/access_by_lua_file/opwaf_init.lua')
+
+    def test_01_stale_engine_makes_save_fail(self):
+        orig = self.mod.makeOpDstRunLua
+        self.mod.makeOpDstRunLua = lambda *a, **k: True   # 模拟引擎同步没生效
+        _write(self._runtime_engine(), '-- waf-engine-version: 1.7.2\nreturn true\n')
+        try:
+            res = self.body('setSiteObjOpen', {'siteName': 'token.example.com',
+                                               'obj': 'post', 'open': 0},
+                            action='set_site_obj_open')
+        finally:
+            self.mod.makeOpDstRunLua = orig
+        self.assertFalse(res.get('status'), '运行目录引擎落后却回报保存成功: %r' % (res,))
+        self.assertIn('重载失败', res.get('msg', ''))
+
+    def test_02_stale_site_lua_makes_save_fail(self):
+        orig = self.mod.autoMakeLuaConf
+        self.mod.autoMakeLuaConf = lambda *a, **k: None   # 模拟 waf_site.lua 没重编
+        site_lua = os.path.join(self.server, 'op_waf', 'waf', 'conf', 'waf_site.lua')
+        _write(site_lua, 'return {["token.example.com"] = {["post"] = true}}\n')
+        try:
+            res = self.body('setSiteObjOpen', {'siteName': 'token.example.com',
+                                               'obj': 'post', 'open': 0},
+                            action='set_site_obj_open')
+        finally:
+            self.mod.autoMakeLuaConf = orig
+        self.assertFalse(res.get('status'), 'waf_site.lua 未重编却回报保存成功: %r' % (res,))
+        self.assertIn('重载失败', res.get('msg', ''))
