@@ -579,3 +579,56 @@ class TestReloadVerification(_Fixture):
             self.mod.autoMakeLuaConf = orig
         self.assertFalse(res.get('status'), 'waf_site.lua 未重编却回报保存成功: %r' % (res,))
         self.assertIn('重载失败', res.get('msg', ''))
+
+
+class TestSiteListUi(unittest.TestCase):
+    """F：站点配置页 UI 紧凑化 + 开关忙态（防重复点击）。"""
+
+    HTML = os.path.join(PLUGIN, 'index.html')
+
+    def test_01_self_check_button_moved_to_footer(self):
+        html = _read(self.HTML)
+        footer = html[html.index('id="yufeng-footer"'):]
+        self.assertIn('id="wafSelfCheckBtn"', footer, '配置自检按钮必须位于页脚同一行')
+        self.assertLess(footer.index('wafSelfCheckBtn'),
+                        footer.index('<span style="opacity: 0.8;">衢州御风科技有限公司 出品'),
+                        '按钮应在出品署名左侧同一行')
+        self.assertIn("$('#wafSelfCheckBtn').show()", html)
+        self.assertIn("$('#wafSelfCheckBtn').hide()", html)
+        # 仅站点配置页显示
+        self.assertIn("oc.indexOf('wafSite')", html)
+
+    def test_02_no_extra_toolbar_row_in_site_list(self):
+        js = _read(JS)
+        self.assertNotIn('border-bottom:#eee 1px solid;margin-bottom:8px', js,
+                         '站点列表不应再有独立的按钮工具条行')
+        self.assertIn('id="wafSiteSyncTip"', js)
+
+    def test_03_switch_has_busy_state_and_holds_old_state(self):
+        js = _read(JS)
+        self.assertIn('function setSwitchBusy(el, busy)', js)
+        self.assertIn('data-waf-busy', js)
+        self.assertIn('data-waf-busy-icon', js)
+        # 点下去先回到旧态，等后端确认
+        idx = js.index("api.post('set_site_obj_open'")
+        window = js[max(0, idx - 700):idx]
+        self.assertIn('box.checked = !target', window,
+                      '发送请求前必须先保持旧态（不提前显示新态）')
+        self.assertIn('setSwitchBusy(visual, true)', window)
+        # 成功后写目标态、失败保持旧态
+        tail = js[idx:idx + 1200]
+        self.assertIn('box.checked = target', tail)
+        self.assertIn('box.checked = !target', tail)
+
+    def test_04_rule_switch_also_busy(self):
+        js = _read(JS)
+        start = js.index('function set_site_rule_state(')
+        seg = js[start:start + 2200]
+        self.assertIn('setSwitchBusy(visual, true)', seg)
+        self.assertIn("visual.getAttribute('data-waf-busy')", seg)
+        self.assertIn('box.checked = !target', seg)
+
+    def test_05_busy_css_present(self):
+        html = _read(self.HTML)
+        self.assertIn('.waf-busy-icon', html)
+        self.assertIn('@keyframes waf-busy-spin', html)

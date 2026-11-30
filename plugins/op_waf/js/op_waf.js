@@ -1582,6 +1582,35 @@ function removeCdnHeader(siteName, cdn_header_key) {
 //设置网站防御功能
 // element：被点击的元素（label 开关或普通 checkbox）
 // refresh：成功后刷新方式，'detail' = 刷新站点详情弹窗，'list' = 刷新站点列表
+// 开关的「忙」状态：立即回到旧态 + 转圈，后端确认后才显示新态，防止重复点击
+function setSwitchBusy(el, busy) {
+    if (!el) return;
+    var wrap = el.parentNode;
+    if (busy) {
+        el.setAttribute('data-waf-busy', '1');
+        el.style.opacity = '0.35';
+        el.style.pointerEvents = 'none';
+        if (el.tagName === 'INPUT') el.disabled = true;
+        if (wrap && !wrap.querySelector('[data-waf-busy-icon]')) {
+            var sp = document.createElement('span');
+            sp.className = 'waf-busy-icon';
+            sp.setAttribute('data-waf-busy-icon', '1');
+            wrap.insertBefore(sp, el.nextSibling);
+        }
+    } else {
+        el.removeAttribute('data-waf-busy');
+        el.style.opacity = '';
+        el.style.pointerEvents = '';
+        if (el.tagName === 'INPUT') el.disabled = false;
+        if (wrap) {
+            var icons = wrap.querySelectorAll('[data-waf-busy-icon]');
+            for (var i = 0; i < icons.length; i++) {
+                if (icons[i].parentNode) icons[i].parentNode.removeChild(icons[i]);
+            }
+        }
+    }
+}
+
 function setSiteObjState(siteName, obj, element, refresh) {
     if (!element && typeof event !== 'undefined') element = event.currentTarget;
 
@@ -1592,6 +1621,7 @@ function setSiteObjState(siteName, obj, element, refresh) {
     // 站点总开关永远关不掉。这里统一按「当前已渲染状态取反」计算目标状态。
     var box = null;
     var target = null;
+    var visual = null;
     if (element && element.tagName === 'LABEL') {
         // 用相邻节点而不是 id/element.control 查找：详情弹窗里的 id（closecc、closeget…）
         // 与全局配置页重名，按 id 查找可能命中另一个页面的 input。
@@ -1600,25 +1630,36 @@ function setSiteObjState(siteName, obj, element, refresh) {
             box = element.control || null;
         }
         if (box) target = !box.checked;
+        visual = element;
     } else if (element && typeof element.checked === 'boolean') {
         // 普通复选框：click 事件触发时 checked 已经是新状态
         box = element;
         target = element.checked;
+        visual = element;
     }
 
     if (target === null) {
         layer.msg(pt('无法读取开关状态，请刷新页面后重试'), { icon: 2 });
         return;
     }
+    // 已有请求在飞：忽略重复点击
+    if (visual && visual.getAttribute('data-waf-busy') === '1') return;
+
+    // 先把界面恢复到「旧态」并转圈，等后端真正返回后再显示目标状态
+    if (box) box.checked = !target;
+    setSwitchBusy(visual, true);
 
     api.post('set_site_obj_open', { siteName: siteName, obj: obj, open: target ? 1 : 0 }, function(data){
-        var rdata = JSON.parse(data.data);
+        var rdata;
+        try { rdata = JSON.parse(data.data); } catch (e) { rdata = {status: false, msg: '返回数据格式错误'}; }
+        setSwitchBusy(visual, false);
         layer.msg(wafMsg(rdata.msg), { icon: rdata.status ? 1 : 2 });
         if (!rdata.status) {
-            // 失败时恢复界面真实状态，避免显示与后端不一致
+            // 失败：保持旧态（不回显用户刚点的状态）
             if (box) box.checked = !target;
             return;
         }
+        if (box) box.checked = target;
         setTimeout(function(){
             if (typeof refresh === 'function') {
                 refresh();
@@ -1704,23 +1745,33 @@ function setSiteObjConf(siteName, ruleName, type) {
 function set_site_rule_state(siteName, ruleName, index, element) {
     var box = null;
     var target = null;
+    var visual = null;
     if (element && element.tagName === 'LABEL') {
         // label 点击时相邻 input 可能尚未翻转，按「当前渲染状态取反」计算目标值
         box = element.previousElementSibling;
         if (!box || typeof box.checked !== 'boolean') box = document.getElementById('close_' + index);
         if (box) target = !box.checked;
+        visual = element;
     } else {
         box = document.getElementById('close_' + index);
         if (box) target = box.checked;
+        visual = box;
     }
 
     if (target === null) {
         layer.msg(pt('无法读取开关状态，请刷新页面后重试'), { icon: 2 });
         return;
     }
+    if (visual && visual.getAttribute('data-waf-busy') === '1') return;
+
+    // 先回到旧态 + 转圈，后端确认后再显示新态
+    if (box) box.checked = !target;
+    setSwitchBusy(visual, true);
 
     api.post('set_site_rule_state', { siteName: siteName, ruleName: ruleName, index: index, open: target ? 1 : 0 }, function(data){
-        var rdata = JSON.parse(data.data);
+        var rdata;
+        try { rdata = JSON.parse(data.data); } catch (e) { rdata = {status: false, msg: '返回数据格式错误'}; }
+        setSwitchBusy(visual, false);
         layer.msg(wafMsg(rdata.msg), { icon: rdata.status ? 1 : 2 });
         if (!rdata.status) {
             if (box) box.checked = !target;
@@ -1991,9 +2042,6 @@ function wafSite(){
         });
 
         var con = '<div class="lib-box">\
-                    <div class="pd10" style="border-bottom:#eee 1px solid;margin-bottom:8px">\
-                        <button class="btn btn-default btn-sm" onclick="wafSelfCheckDialog()">' + pt('配置自检') + '</button>\
-                    </div>\
                     <div id="wafSiteSyncTip"></div>\
                     <div class="lib-con">\
                         <div class="divtable">\
