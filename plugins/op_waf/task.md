@@ -184,7 +184,24 @@ op_waf 是基于 OpenResty 和 Lua 编写的 WAF（Web Application Firewall）�
 - `[x]` 任务 5：在 `js/op_waf.js` 中优化 `wafScreen()`，优先使用后端权威统计并绑定 `rules.method`。
 - `[x]` 任务 6：编写自动化测试并执行项目质量门禁验证。
 
+### 需求 28：站点级「逐条规则」开关 + 配置自检（token API 反代被误拦）
+- `[x]` 任务 1：定位根因 —— 站点「规则」弹窗每行开关调用的 `set_site_rule_state()` 全仓不存在（前端 undefined 死链接、后端无 action、Lua 无站点级逐条规则层），点击等于没点。
+- `[x]` 任务 2：修复 `waf_common.lua` 的 `to_open()`：数字 `0`/字符串 `"0"` 不再被当作真值（历史 site.json 导入/老版本会导致「面板显示关、引擎按开拦截」）。
+- `[x]` 任务 3：Lua 引擎新增站点级逐条规则关闭索引 `build_rule_off` / `site_rule_off` / `is_site_rule_on`，`ngx_match_list` 支持 `group` 参数并跳过被站点关闭的规则；未使用该功能的站点零开销（建 worker 时一次性预构建）。
+- `[x]` 任务 4：`init.lua` 全部规则匹配调用点补规则组名（post/args/url/cookie/user_agent/ssrf/vuln）。
+- `[x]` 任务 5：`index.py` 新增 `set_site_rule_state` 后端接口（站点/规则组白名单/下标范围/open 归一化全部校验，并复用 `setConfRestartWeb`，reload 失败必须回错误）。
+- `[x]` 任务 6：`index.py` 新增 `self_check` / `self_repair` 配置自检与一键修复（引擎版本 vs 运行目录、site.json vs waf_site.lua、nginx -t 结果）。
+- `[x]` 任务 7：前端 `op_waf.js` 实现 `set_site_rule_state()`、按站点 `rule_state` 渲染规则弹窗、新增「配置自检 / 一键修复」入口。
+- `[x]` 任务 8：引擎版本 1.7.2 → 1.7.3（`index.py` / `init.lua` / `log.lua` 三处同步，保证老部署升级后自动落新引擎）。
+- `[x]` 任务 9：6 国语言包补齐新增词条（保持 key 集合完全对称）。
+- `[x]` 任务 10：新增 `testsuite/test_op_waf_site_rule_state.py`（16 用例，走真实写盘 + reload 桩），并回归 op_waf 全量用例。
+- `[x]` 任务 11：提供真机语义自测 + 微基准脚本 `t/bench/site_rule_state.lua`（resty 运行）用于实测热路径开销。
 
-
-
+### 需求 29：站点列表 POST 右侧新增独立 SCAN 列（站点级扫描器/vuln 探测开关）
+- `[x]` 任务 1：`index.py::getSiteConfig()` 的 `key_list` 末尾追加 `scan`（下标固定为 7，不影响 0~6 的既有取值），列表可直接读取 `v.total[7]` 计数。
+- `[x]` 任务 2：`initSiteInfo()` 为老站点平滑补齐 `scan` 键（缺失时从全局 `config.json` 拷贝），否则列表/详情访问 `rdata.scan` 会报错、开关也写不进去。
+- `[x]` 任务 3：`js/op_waf.js::wafSite()` 在 POST 列右侧新增 `SCAN` 列（开关 + 拦截计数 + 颜色提示），复用 `setSiteObjState(k,'scan',this,'list')` 与详情页同一接口。
+- `[x]` 任务 4：6 国语言包补充 `拦截扫描器次数:` 词条（key 集合保持对称）。
+- `[x]` 任务 5：新增 4 个回归用例（开关独立生效、列表第 8 项为 scan、老站点补键、前端/语言断言）。
+- `[x]` 说明：该开关与 POST 完全同机制 —— 站点整体关、扫描器黑名单（`scan_black`）、vuln 规则（`vuln.json`）与 404 扫描自愈都统一受 `is_site_config('scan')` 控制；引擎侧无新增热路径开销（Lua 早就有该门禁，本次只是把它暴露到列表）。
 

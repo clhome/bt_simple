@@ -205,6 +205,10 @@ def initSiteInfo(conf_reload=False):
         name = domain_contents[x]['name']
         if name in site_contents:
             site_contents_new[name] = site_contents[name]
+            # 站点级「扫描器/vuln 探测」开关：老站点可能没有 scan 键（早期版本建站），
+            # 缺少时列表/详情都会因 rdata.scan 为空而报错，这里从全局配置平滑补齐。
+            if 'scan' not in site_contents_new[name] or not isinstance(site_contents_new[name]['scan'], (dict, bool)):
+                site_contents_new[name]['scan'] = config_contents.get('scan') or {'open': True}
             # 兼容老数据的 allow_curl 字段并自动平滑迁移
             if 'curl_protection' not in site_contents_new[name]:
                 if 'allow_curl' in site_contents_new[name]:
@@ -650,7 +654,7 @@ def cleanUserAgentJsonRule():
 # WAF 引擎版本标记：必须与 waf/lua/init.lua、log.lua 首行注释完全一致。
 # 老用户升级时，运行目录（web_conf/nginx/lua）里的 Lua 引擎不会自动更新，
 # 这里用标记做一次幂等的「引擎自愈」，避免"源码已修但线上仍跑旧引擎"。
-WAF_ENGINE_VER = '1.7.2'
+WAF_ENGINE_VER = '1.7.3'
 WAF_ENGINE_MARK = 'waf-engine-version: ' + WAF_ENGINE_VER
 
 
@@ -2113,7 +2117,9 @@ def getSiteConfig():
             tmp_v = total_content['sites'][x]
 
         # 正确映射前端 v.total 索引顺序，并解决 kx in tmp_v 的整型对比 Bug
-        key_list = ['post', 'get', 'cc', 'user-agent', 'cookie', 'cdn', 'curl_protection']
+        # 前端按数组下标取数：0=post 1=get 2=cc 3=user_agent 4=cookie 5=cdn 6=curl 7=scan
+        # 新增项只能追加到末尾，不能插入中间（会错位）。
+        key_list = ['post', 'get', 'cc', 'user-agent', 'cookie', 'cdn', 'curl_protection', 'scan']
         for kx in range(len(key_list)):
             ktmp = {}
             k_name = key_list[kx]
@@ -2436,6 +2442,180 @@ def setSiteObjOpen():
     if setConfRestartWeb() is not True:
         return yf.returnJson(False, '配置已保存，但防火墙运行配置重载失败，请检查 OpenResty 错误日志!')
     return yf.returnJson(True, '设置成功!', {'siteName': siteName, 'obj': obj, 'open': want_open})
+
+
+# 站点级「逐条规则」开关支持的规则组：与 <server>/waf/rule/<group>.json 一一对应。
+# 只开放用户真正需要豁免的规则集（如 API 站点豁免个别 SQL 注入规则），
+# 白名单之外的组一律拒绝，避免把任意文件名拼进规则路径。
+SITE_RULE_GROUPS = ('post', 'args', 'url', 'cookie', 'user_agent')
+
+
+def setSiteRuleState():
+    """站点级逐条规则开关：把用户选择落到 site.json 的 rule_state[group][index]。
+
+    引擎侧（waf_common.lua build_rule_off）在建 worker 时一次性编译成索引，
+    请求热路径只多一次 table 查询；站点没有任何单独关闭的规则时与旧版本开销一致。
+    """
+    args = getArgs()
+    data = checkArgs(args, ['siteName', 'ruleName', 'index', 'open'])
+    if not data[0]:
+        return data[1]
+
+    siteName = args['siteName']
+    ruleName = args['ruleName']
+    if ruleName not in SITE_RULE_GROUPS:
+        return yf.returnJson(False, '不支持的规则组!')
+
+    open_raw = str(args.get('open', '')).strip().lower()
+    if open_raw not in ('1', '0', 'true', 'false'):
+        return yf.returnJson(False, '参数格式错误!')
+    want_open = open_raw in ('1', 'true')
+
+    fpath, err = rulePathOrError(ruleName)
+    if err:
+        return err
+    rule_txt = yf.readFile(fpath)
+    if type(rule_txt) == bool or not rule_txt:
+        return yf.returnJson(False, '规则文件不存在!')
+    try:
+        rules = json.loads(rule_txt)
+    except Exception:
+        return yf.returnJson(False, '规则文件格式错误!')
+    idx = toInt(args.get('index'), None)
+    if not isinstance(rules, list) or idx is None or idx < 0 or idx >= len(rules):
+        return yf.returnJson(False, '指定的索引不存在!')
+
+    path = getJsonPath('site')
+    content = yf.readFile(path)
+    try:
+        content = json.loads(content) if content and type(content) != bool else {}
+    except Exception:
+        content = {}
+    if not isinstance(content, dict) or siteName not in content:
+        return yf.returnJson(False, '站点不存在!')
+    if not isinstance(content[siteName], dict):
+        return yf.returnJson(False, '站点规则开关保存失败')
+
+    rule_state = content[siteName].get('rule_state')
+    if not isinstance(rule_state, dict):
+        rule_state = {}
+    group = rule_state.get(ruleName)
+    if not isinstance(group, dict):
+        group = {}
+    key = str(idx)
+    if want_open:
+        group.pop(key, None)
+    else:
+        group[key] = 0
+    if group:
+        rule_state[ruleName] = group
+    else:
+        rule_state.pop(ruleName, None)
+    if rule_state:
+        content[siteName]['rule_state'] = rule_state
+    else:
+        content[siteName].pop('rule_state', None)
+
+    cjson = yf.getJson(content)
+    if not yf.writeFile(path, cjson):
+        return yf.returnJson(False, '站点规则开关保存失败')
+    if setConfRestartWeb() is not True:
+        return yf.returnJson(False, '配置已保存，但防火墙运行配置重载失败，请检查 OpenResty 错误日志!')
+    return yf.returnJson(True, '设置成功!', {'siteName': siteName, 'ruleName': ruleName,
+                                          'index': idx, 'open': want_open})
+
+
+def _readEngineVersion(text):
+    """从 Lua 引擎首行版本标记里取版本号"""
+    if not isinstance(text, str):
+        return ''
+    m = re.search(r'waf-engine-version:\s*([0-9A-Za-z._-]+)', text)
+    return m.group(1) if m else ''
+
+
+def _expectedSiteLuaText():
+    """按 autoMakeLuaImportSingle 的同一管道，用 site.json 生成期望的 waf_site.lua 文本"""
+    content = yf.readFile(getJsonPath('site'))
+    try:
+        data = json.loads(content) if content and type(content) != bool else {}
+    except Exception:
+        data = {}
+    body = luamaker.makeLuaTable(data)
+    if not isinstance(body, str) or not body:
+        body = '{}'
+    return 'return ' + body
+
+
+def _selfCheckData():
+    """配置自检：引擎版本 / site.json 与 waf_site.lua 一致性 / nginx -t 结果。
+
+    只读诊断，不写任何文件（修复动作另走 self_repair）。
+    """
+    src_engine = yf.readFile(getPluginDir() + '/waf/lua/init.lua')
+    src_ver = _readEngineVersion(src_engine) or WAF_ENGINE_VER
+
+    runtime_path = yf.getServerDir() + '/web_conf/nginx/lua/access_by_lua_file/opwaf_init.lua'
+    runtime_lua = yf.readFile(runtime_path)
+    runtime_found = isinstance(runtime_lua, str) and bool(runtime_lua)
+    runtime_ver = _readEngineVersion(runtime_lua)
+
+    site_json_path = getJsonPath('site')
+    site_lua_path = getServerDir() + '/waf/conf/waf_site.lua'
+    site_lua = yf.readFile(site_lua_path)
+    site_lua_found = isinstance(site_lua, str) and bool(site_lua)
+    expected = _expectedSiteLuaText()
+    site_synced = site_lua_found and site_lua.strip() == expected.strip()
+
+    config_ok, config_msg = None, ''
+    try:
+        res = yf.checkWebConfig()
+        config_ok = res is True
+        if not config_ok:
+            config_msg = str(res or '')[:300]
+    except Exception as e:
+        config_ok = False
+        config_msg = str(e)[:300]
+
+    return {
+        'engine': {
+            'source': src_ver,
+            'runtime': runtime_ver,
+            'runtime_found': runtime_found,
+            'ok': bool(runtime_found and runtime_ver and runtime_ver == src_ver),
+            'path': runtime_path,
+        },
+        'site_config': {
+            'ok': bool(site_synced),
+            'site_json_path': site_json_path,
+            'site_lua_path': site_lua_path,
+            'site_lua_found': site_lua_found,
+        },
+        'nginx': {'ok': bool(config_ok), 'msg': config_msg},
+    }
+
+
+def wafSelfCheck():
+    if not isOpenrestyInstalled():
+        return yf.returnJson(False, 'OpenResty 未安装，无法自检!')
+    try:
+        return yf.returnJson(True, 'ok', _selfCheckData())
+    except Exception as e:
+        _log.error('[op_waf] self_check 失败: %s', e)
+        return yf.returnJson(False, '配置自检失败!')
+
+
+def wafSelfRepair():
+    """一键修复：把插件源码同步到运行目录、重编配置并真正 reload。"""
+    if not isOpenrestyInstalled():
+        return yf.returnJson(False, 'OpenResty 未安装，无法自检!')
+    if setConfRestartWeb() is not True:
+        return yf.returnJson(False, '配置已保存，但防火墙运行配置重载失败，请检查 OpenResty 错误日志!')
+    try:
+        data = _selfCheckData()
+    except Exception as e:
+        _log.error('[op_waf] self_repair 复核失败: %s', e)
+        data = {}
+    return yf.returnJson(True, '设置成功!', data)
 
 
 def getWafSrceen():
@@ -3288,6 +3468,12 @@ if __name__ == "__main__":
         print(setObjOpen())
     elif func == 'set_site_obj_open':
         print(setSiteObjOpen())
+    elif func == 'set_site_rule_state':
+        print(setSiteRuleState())
+    elif func == 'self_check':
+        print(wafSelfCheck())
+    elif func == 'self_repair':
+        print(wafSelfRepair())
     elif func == 'set_cc_conf':
         print(setCcConf())
     elif func == 'set_site_cc_conf':

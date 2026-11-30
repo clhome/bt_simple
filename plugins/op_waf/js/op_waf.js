@@ -1632,7 +1632,40 @@ function setSiteObjState(siteName, obj, element, refresh) {
 }
 
 
-//网站规则设置
+// 站点级逐条规则：该规则在「当前站点」是否启用。
+// rule_state[规则组][下标] = 0 表示该站点跳过这条规则（全局规则本身仍启用）。
+function siteRuleOn(ruleName, i) {
+    var rs = nginx_config && nginx_config.rule_state;
+    if (!rs || !rs[ruleName]) return true;
+    var g = rs[ruleName];
+    var v = g[i];
+    if (v === undefined) v = g[String(i)];
+    if (v === undefined || v === null) return true;
+    return !(v === 0 || v === '0' || v === false || v === 'false');
+}
+
+function renderSiteObjConf(siteName, ruleName) {
+    getRuleByName(ruleName, function(data){
+        var tmp = JSON.parse(data.data);
+        var rdata = JSON.parse(tmp.data);
+        var tbody = '';
+        for (var i = 0; i < rdata.length; i++) {
+            if (rdata[i][0] == -1) continue;
+            var ctrl = '--';
+            if (rdata[i][0]) {
+                ctrl = '<div class="pull-right"><input class="btswitch btswitch-ios" id="close_' + i + '" type="checkbox" ' + (siteRuleOn(ruleName, i) ? 'checked' : '') + '>\
+                        <label class="btswitch-btn" for="close_' + i + '" style="width:2em;height:1.2em;margin-bottom: 0" onclick="set_site_rule_state(\'' + siteName + '\',\'' + ruleName + '\',' + i + ',this)"></label></div>';
+            }
+            tbody += '<tr>\
+                    <td>'+ escapeHTML(rdata[i][1]) + '</td>\
+                    <td>'+ escapeHTML(rdata[i][2]) + '</td>\
+                    <td style="text-align: right;">'+ ctrl + '</td>\
+                </tr>';
+        }
+        $("#set_site_obj_conf_con").html(tbody);
+    });
+}
+
 function setSiteObjConf(siteName, ruleName, type) {
     if (type == undefined) {
         create_l = layer.open({ 
@@ -1664,23 +1697,43 @@ function setSiteObjConf(siteName, ruleName, type) {
         tableFixed("SetSiteObjConf");
     }
 
-    getRuleByName(ruleName, function(data){
-        var tmp = JSON.parse(data.data);
-        var rdata = JSON.parse(tmp.data);
-        var tbody = '';
-        var tbody = '';
-        for (var i = 0; i < rdata.length; i++) {
-            if (rdata[i][0] == -1) continue;
-            tbody += '<tr>\
-                    <td>'+ rdata[i][1] + '</td>\
-                    <td>'+ rdata[i][2] + '</td>\
-                    <td style="text-align: right;">\
-                        <div class="pull-right"><input class="btswitch btswitch-ios" id="close_'+ i + '" type="checkbox" ' + (rdata[i][0] ? 'checked' : '') + '>\
-                        <label class="btswitch-btn" for="close_'+ i + '" style="width:2em;height:1.2em;margin-bottom: 0" for="closeua_' + i + '" onclick="set_site_rule_state(\'' + siteName + '\',\'' + ruleName + '\',' + i + ')"></label></div>\
-                    </td>\
-                </tr>'
+    renderSiteObjConf(siteName, ruleName);
+}
+
+// 站点级逐条规则开关（历史遗留的 undefined 死链接，现在真正落到后端 + Lua 引擎）
+function set_site_rule_state(siteName, ruleName, index, element) {
+    var box = null;
+    var target = null;
+    if (element && element.tagName === 'LABEL') {
+        // label 点击时相邻 input 可能尚未翻转，按「当前渲染状态取反」计算目标值
+        box = element.previousElementSibling;
+        if (!box || typeof box.checked !== 'boolean') box = document.getElementById('close_' + index);
+        if (box) target = !box.checked;
+    } else {
+        box = document.getElementById('close_' + index);
+        if (box) target = box.checked;
+    }
+
+    if (target === null) {
+        layer.msg(pt('无法读取开关状态，请刷新页面后重试'), { icon: 2 });
+        return;
+    }
+
+    api.post('set_site_rule_state', { siteName: siteName, ruleName: ruleName, index: index, open: target ? 1 : 0 }, function(data){
+        var rdata = JSON.parse(data.data);
+        layer.msg(wafMsg(rdata.msg), { icon: rdata.status ? 1 : 2 });
+        if (!rdata.status) {
+            if (box) box.checked = !target;
+            return;
         }
-        $("#set_site_obj_conf_con").html(tbody)
+        if (box) box.checked = target;
+        // 同步本地缓存，避免重开弹窗时状态回滚
+        if (nginx_config) {
+            nginx_config.rule_state = nginx_config.rule_state || {};
+            var g = nginx_config.rule_state[ruleName] || (nginx_config.rule_state[ruleName] = {});
+            if (target) { delete g[index]; delete g[String(index)]; }
+            else { g[String(index)] = 0; }
+        }
     });
 }
 
@@ -1844,6 +1897,67 @@ function siteWafConfig(siteName, type) {
 
 
 
+function wafSelfCheckRender(data) {
+    var d = data || {};
+    var eng = d.engine || {};
+    var site = d.site_config || {};
+    var ng = d.nginx || {};
+    function tag(ok) {
+        return ok ? '<span style="color:#2d8a39">' + pt('正常') + '</span>'
+                  : '<span style="color:#d9534f">' + pt('异常') + '</span>';
+    }
+    var rows = '';
+    rows += '<tr><td>' + pt('运行引擎') + '</td><td>' + escapeHTML(eng.source || '-') + '</td><td>' + escapeHTML(eng.runtime || pt('未找到')) + '</td><td>' + tag(eng.ok) + '</td></tr>';
+    rows += '<tr><td>' + pt('站点配置对比') + '</td><td>' + pt('已同步') + '</td><td>' + (site.ok ? pt('已同步') : pt('不一致')) + '</td><td>' + tag(site.ok) + '</td></tr>';
+    rows += '<tr><td>Nginx</td><td colspan="2">' + escapeHTML(ng.msg || (ng.ok ? pt('正常') : pt('异常'))) + '</td><td>' + tag(ng.ok) + '</td></tr>';
+    var html = '<div class="pd15">\
+            <div class="divtable">\
+            <table class="table table-hover">\
+                <thead><tr><th>' + pt('项目') + '</th><th>' + pt('引擎版本') + '</th><th>' + pt('运行版本') + '</th><th>' + pt('状态') + '</th></tr></thead>\
+                <tbody>' + rows + '</tbody>\
+            </table>\
+            </div>\
+            <ul class="help-info-text c7 ptb10">\
+                <li>' + pt('站点配置与运行 Lua 不一致时，引擎可能仍在按旧配置拦截，请点一键修复') + '</li>\
+            </ul>\
+            <div class="text-right ptb10">\
+                <button class="btn btn-default btn-sm mr10" onclick="wafSelfCheckDialog()">' + pt('重新检测') + '</button>\
+                <button class="btn btn-success btn-sm" onclick="wafSelfRepair()">' + pt('一键修复') + '</button>\
+            </div>\
+        </div>';
+    if ($('#wafSelfCheckBox').length) {
+        $('#wafSelfCheckBox').html(html);
+    } else {
+        layer.open({
+            type: 1,
+            title: pt('配置自检'),
+            area: ['640px', '420px'],
+            closeBtn: 1,
+            shadeClose: false,
+            content: '<div id="wafSelfCheckBox">' + html + '</div>'
+        });
+    }
+}
+
+function wafSelfCheckDialog() {
+    api.post('self_check', {}, function(data) {
+        var tmp = JSON.parse(data.data);
+        if (!tmp.status) {
+            layer.msg(wafMsg(tmp.msg), { icon: 2 });
+            return;
+        }
+        wafSelfCheckRender(tmp.data);
+    });
+}
+
+function wafSelfRepair() {
+    api.post('self_repair', {}, function(data) {
+        var tmp = JSON.parse(data.data);
+        layer.msg(wafMsg(tmp.msg), { icon: tmp.status ? 1 : 2 });
+        if (tmp.status) wafSelfCheckRender(tmp.data);
+    });
+}
+
 function wafSite(){
     api.post('get_site_config', {}, function(data){
         var tmp = JSON.parse(data.data);
@@ -1857,6 +1971,7 @@ function wafSite(){
                     <td><input onclick="setSiteObjState(\''+ k + '\',\'curl_protection\',this,\'list\')" type="checkbox" ' + (v.curl_protection ? 'checked' : '') + '></td>\
                     <td><input onclick="setSiteObjState(\''+ k + '\',\'get\',this,\'list\')" type="checkbox" ' + ((v.get === true || v.get.open) ? 'checked' : '') + '><span class="' + back_css(v.total[1].value) + '" title="' + pt('拦截GET渗透次数:') + v.total[1].value + '">' + v.total[1].value + '</span></td>\
                     <td><input onclick="setSiteObjState(\''+ k + '\',\'post\',this,\'list\')"  type="checkbox" ' + ((v.post === true || v.post.open) ? 'checked' : '') + '><span class="' + back_css(v.total[0].value) + '"  title="' + pt('拦截POST渗透次数:') + v.total[0].value + '">' + v.total[0].value + '</span></td>\
+                    <td><input onclick="setSiteObjState(\''+ k + '\',\'scan\',this,\'list\')"  type="checkbox" ' + ((v.scan === true || (v.scan && v.scan.open)) ? 'checked' : '') + '><span class="' + back_css(v.total[7] ? v.total[7].value : 0) + '" title="' + pt('拦截扫描器次数:') + (v.total[7] ? v.total[7].value : 0) + '">' + (v.total[7] ? v.total[7].value : 0) + '</span></td>\
                     <td><input onclick="setSiteObjState(\''+ k + '\',\'user-agent\',this,\'list\')"  type="checkbox" ' + ((v['user-agent'] === true || v['user-agent'].open) ? 'checked' : '') + '><span class="' + back_css(v.total[3].value) + '" title="' + pt('拦截恶意User-Agent次数:') + v.total[3].value + '">' + v.total[3].value + '</span></td>\
                     <td><input onclick="setSiteObjState(\''+ k + '\',\'cookie\',this,\'list\')"  type="checkbox" ' + ((v.cookie === true || v.cookie.open) ? 'checked' : '') + '><span class="' + back_css(v.total[4].value) + '" title="' + pt('拦截Cookie渗透次数:') + v.total[4].value + '">' + v.total[4].value + '</span></td>\
                     <td><input onclick="setSiteObjState(\''+ k + '\',\'cdn\',this,\'list\')"  type="checkbox" ' + (v.cdn ? 'checked' : '') + '></td>\
@@ -1873,6 +1988,9 @@ function wafSite(){
         });
 
         var con = '<div class="lib-box">\
+                    <div class="pd10" style="border-bottom:#eee 1px solid;margin-bottom:8px">\
+                        <button class="btn btn-default btn-sm" onclick="wafSelfCheckDialog()">' + pt('配置自检') + '</button>\
+                    </div>\
                     <div class="lib-con">\
                         <div class="divtable">\
                         <div id="siteCon_fix" style="max-height:580px; overflow:auto;border:#ddd 1px solid">\
@@ -1883,6 +2001,7 @@ function wafSite(){
                                     <th>curl</th>\
                                     <th>GET</th>\
                                     <th>POST</th>\
+                                    <th>SCAN</th>\
                                     <th>UA</th>\
                                     <th>Cookie</th>\
                                     <th title="' + pt('这个网站使用了CDN或其它代理时请勾选') + '">CDN</th>\

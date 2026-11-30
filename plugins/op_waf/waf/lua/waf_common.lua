@@ -598,10 +598,70 @@ local function write_file_clear(filename, body)
     return true
 end
 
+-- 站点开关值归一化为布尔。
+-- site.json 中同一开关存在两种历史形态：老站点是布尔(false/true)，
+-- 新站点是建站时从 config.json 拷贝来的对象({open=true, status=200, ps=...})。
+-- 原实现直接 `if site_config[sn][cname] then`，对象恒为真 → 新站点的
+-- GET/POST/UA/COOKIE 开关永远关不掉。
+local function to_open(v, default)
+    if type(v) == 'boolean' then return v end
+    if type(v) == 'table' then
+        if v['open'] == nil then return default end
+        return to_open(v['open'], default)
+    end
+    if v == nil then return default end
+    -- 数字/字符串形态：Lua 里 0 与 "0" 都是真值，旧实现会把「关闭」误判成「开启」。
+    -- site.json 可能来自导入、老版本或手工编辑，这里统一按语义归一化。
+    if type(v) == 'number' then return v ~= 0 end
+    if type(v) == 'string' then
+        local s = string.lower(v)
+        if s == '1' or s == 'true' or s == 'on' or s == 'yes' then return true end
+        if s == '0' or s == 'false' or s == 'off' or s == 'no' or s == '' then return false end
+        return true
+    end
+    return v and true or false
+end
+
+-- 站点级「逐条规则」关闭索引：rule_state[group][规则下标] = 0/false。
+-- 下标口径与面板/规则 JSON 文件一致：从 0 开始（Lua ipairs 是 1 开始，匹配时用 i-1）。
+-- 在建 worker（require waf_site）时一次性编译成 {站点: {规则组: {下标: true}}}，
+-- 请求热路径只做一次 table 查询；没有单独关闭规则的站点在索引里根本不存在，
+-- 因此与旧版本的匹配开销完全一致。
+local function build_rule_off(site_config)
+    if type(site_config) ~= 'table' then return nil end
+    local off_root = nil
+    for sn, sc in pairs(site_config) do
+        if type(sc) == 'table' and type(sc['rule_state']) == 'table' then
+            local site_off = nil
+            for group, items in pairs(sc['rule_state']) do
+                if type(items) == 'table' then
+                    local g = nil
+                    for k, v in pairs(items) do
+                        local idx = tonumber(k)
+                        if idx and not to_open(v, true) then
+                            g = g or {}
+                            g[idx] = true
+                        end
+                    end
+                    if g then
+                        site_off = site_off or {}
+                        site_off[group] = g
+                    end
+                end
+            end
+            if site_off then
+                off_root = off_root or {}
+                off_root[sn] = site_off
+            end
+        end
+    end
+    return off_root
+end
+
 function _M.setConfData( self, config, site_config )
     self.config = config
     self.site_config = site_config
-
+    self.rule_off = build_rule_off(site_config)
 end
 
 
@@ -1019,13 +1079,17 @@ function _M.ngx_match_string(self, rule, content, sign)
     return false
 end
 
-function _M.ngx_match_list(self, rules, content)
+function _M.ngx_match_list(self, rules, content, group)
+    if not rules then return false end
+    -- group 为本规则组名（post/args/url/cookie/user_agent），用于站点级逐条规则开关。
+    -- 站点没有任何单独关闭的规则时 off 为 nil，循环退化成与旧实现完全一致。
+    local off = group and self:site_rule_off(group) or nil
     local args_type = type(content)
     if args_type == 'string' then
         -- 外部仅解码一次，所有规则复用
         local unescaped = ngx.unescape_uri(content)
-        for _, rule in ipairs(rules) do
-            if rule[1] == 1 then
+        for i, rule in ipairs(rules) do
+            if rule[1] == 1 and not (off and off[i - 1]) then
                 local t = self:is_ngx_match_orgin(rule[2], content, rule[3], unescaped)
                 if t then
                     return true
@@ -1040,8 +1104,8 @@ function _M.ngx_match_list(self, rules, content)
             table.insert(prepared, { raw = raw, unescaped = ngx.unescape_uri(raw) })
         end
 
-        for _, rule in ipairs(rules) do
-            if rule[1] == 1 then
+        for i, rule in ipairs(rules) do
+            if rule[1] == 1 and not (off and off[i - 1]) then
                 for _, item in ipairs(prepared) do
                     local t = self:is_ngx_match_orgin(rule[2], item.raw, rule[3], item.unescaped)
                     if t then
@@ -1216,21 +1280,6 @@ function _M.get_real_ip(self, server_name)
 end
 
 
--- 站点开关值归一化为布尔。
--- site.json 中同一开关存在两种历史形态：老站点是布尔(false/true)，
--- 新站点是建站时从 config.json 拷贝来的对象({open=true, status=200, ps=...})。
--- 原实现直接 `if site_config[sn][cname] then`，对象恒为真 → 新站点的
--- GET/POST/UA/COOKIE 开关永远关不掉。
-local function to_open(v, default)
-    if type(v) == 'boolean' then return v end
-    if type(v) == 'table' then
-        if v['open'] == nil then return default end
-        return v['open'] and true or false
-    end
-    if v == nil then return default end
-    return v and true or false
-end
-
 function _M.is_site_config(self,cname)
     -- 站点名必须取自「当前请求」：init.lua 用 C:get_sn() 解析域名后写入 params.server_name。
     -- 原实现读的是本文件里从未被赋值的全局 server_name（恒为 nil），
@@ -1243,6 +1292,25 @@ function _M.is_site_config(self,cname)
     -- 域名未纳入面板 / 未匹配到站点配置时，保守地按「开启」处理
     if type(sc) ~= 'table' then return true end
     return to_open(sc[cname], true)
+end
+
+-- 取当前站点在某规则组里「被单独关闭」的下标集合（无则 nil，热路径零开销）
+function _M.site_rule_off(self, group)
+    local off_root = self.rule_off
+    if not off_root or not group then return nil end
+    local sn = self.params and self.params['server_name']
+    if sn == nil or sn == '' then sn = self.server_name end
+    if sn == nil or sn == '' then return nil end
+    local site_off = off_root[sn]
+    if not site_off then return nil end
+    return site_off[group]
+end
+
+-- 判断某条规则在当前站点是否可用（未关闭），index 从 0 开始
+function _M.is_site_rule_on(self, group, index)
+    local g = self:site_rule_off(group)
+    if not g then return true end
+    return not g[index]
 end
 
 function _M.get_boundary(self)

@@ -1,5 +1,5 @@
 
--- waf-engine-version: 1.7.2
+-- waf-engine-version: 1.7.3
 local json = require "cjson"
 local ngx_match = ngx.re.find
 
@@ -243,12 +243,12 @@ end
 local function waf_get_args()
     if not config['get']['open'] or not C:is_site_config('get') then return false end
     -- C:D("waf_get_args:"..C:to_json(args_rules)..":"..json.encode(params['uri_request_args']))
-    if C:ngx_match_list(args_rules, params['uri_request_args']) then
+    if C:ngx_match_list(args_rules, params['uri_request_args'], 'args') then
         C:write_log('args','regular')
         C:return_html(config['get']['status'], get_html)
         return true
     end
-    if C:ngx_match_list(ssrf_rules, params['uri_request_args']) then
+    if C:ngx_match_list(ssrf_rules, params['uri_request_args'], 'ssrf') then
         C:write_log('ssrf','ssrf_args')
         C:return_html(config['get']['status'], get_html)
         return true
@@ -256,7 +256,7 @@ local function waf_get_args()
     -- vuln 规则（日志与统计归类为 scan）必须受「常见扫描器」开关控制，
     -- 否则用户关掉 scan 后仍会被 vuln.json 拦截，日志里也持续冒出关不掉的 scan 记录。
     if config['scan']['open'] and C:is_site_config('scan') then
-        if C:ngx_match_list(vuln_rules, params['uri_request_args']) then
+        if C:ngx_match_list(vuln_rules, params['uri_request_args'], 'vuln') then
             C:write_log('scan','vuln_args')
             C:return_html(config['get']['status'], get_html)
             return true
@@ -408,7 +408,7 @@ local function waf_user_agent()
     if not config['user-agent']['open'] or not C:is_site_config('user-agent') then return false end
 
     -- C:D("waf_user_agent;user_agent_rules:"..json.encode(user_agent_rules)..",ua:"..tostring(params['request_header']['user-agent']))
-    if C:ngx_match_list(user_agent_rules, params['request_header']['user-agent']) then
+    if C:ngx_match_list(user_agent_rules, params['request_header']['user-agent'], 'user_agent') then
         -- C:D("waf_user_agent........... true")
         C:write_log('user_agent','regular')
         C:return_html(config['user-agent']['status'], user_agent_html)
@@ -650,19 +650,19 @@ local function waf_url()
     if not config['get']['open'] or not C:is_site_config('get') then return false end
     --正则--
     -- C:D("waf_url:"..json.encode(url_rules)..":uri:"..params["uri"])
-    if C:ngx_match_list(url_rules, params["uri"]) then
+    if C:ngx_match_list(url_rules, params["uri"], 'url') then
         C:write_log('url','regular')
         C:return_html(config['get']['status'], get_html)
         return true
     end
-    if C:ngx_match_list(ssrf_rules, params["uri"]) then
+    if C:ngx_match_list(ssrf_rules, params["uri"], 'ssrf') then
         C:write_log('ssrf','ssrf_url')
         C:return_html(config['get']['status'], get_html)
         return true
     end
     -- 同上：vuln 规则由 scan 开关统管，与 GET 开关解耦
     if config['scan']['open'] and C:is_site_config('scan') then
-        if C:ngx_match_list(vuln_rules, params["uri"]) then
+        if C:ngx_match_list(vuln_rules, params["uri"], 'vuln') then
             C:write_log('scan','vuln_url')
             C:return_html(config['get']['status'], get_html)
             return true
@@ -831,19 +831,19 @@ local function waf_post()
     if data_str == "" then return false end
 
     -- C:D("post:"..json.encode(data_str))
-    if C:ngx_match_list(post_rules, data_str) then
+    if C:ngx_match_list(post_rules, data_str, 'post') then
         C:write_log('post','regular')
         C:return_html(config['post']['status'], post_html)
         return true
     end
-    if C:ngx_match_list(ssrf_rules, data_str) then
+    if C:ngx_match_list(ssrf_rules, data_str, 'ssrf') then
         C:write_log('ssrf','ssrf_post')
         C:return_html(config['post']['status'], post_html)
         return true
     end
     -- 同上：POST 正文中的 vuln 规则由 scan 开关统管
     if config['scan']['open'] and C:is_site_config('scan') then
-        if C:ngx_match_list(vuln_rules, data_str) then
+        if C:ngx_match_list(vuln_rules, data_str, 'vuln') then
             C:write_log('scan','vuln_post')
             C:return_html(config['post']['status'], post_html)
             return true
@@ -858,7 +858,7 @@ local function X_Forwarded()
     if not config['get']['open'] or not C:is_site_config('get') then return false end 
     if not params["request_header"]['X-forwarded-For'] then return false end
 
-    if C:ngx_match_list(args_rules, params["request_header"]['X-forwarded-For']) then
+    if C:ngx_match_list(args_rules, params["request_header"]['X-forwarded-For'], 'args') then
         C:write_log('args','regular')
         C:return_html(config['get']['status'], get_html)
         return true
@@ -871,7 +871,7 @@ local function post_X_Forwarded()
     if not config['post']['open'] or not C:is_site_config('post') then return false end   
     if params['method'] ~= "POST" then return false end
     if not params["request_header"]['X-forwarded-For'] then return false end
-    if C:ngx_match_list(post_rules, params["request_header"]['X-forwarded-For']) then
+    if C:ngx_match_list(post_rules, params["request_header"]['X-forwarded-For'], 'post') then
         C:write_log('post','regular')
         C:return_html(config['post']['status'], post_html)
         return true
@@ -1129,17 +1129,17 @@ local function waf_seo_white()
     local get_on = config['get']['open'] and C:is_site_config('get')
     local scan_on = config['scan']['open'] and C:is_site_config('scan')
     if params['uri_request_args'] and next(params['uri_request_args']) ~= nil then
-        if get_on and C:ngx_match_list(args_rules, params['uri_request_args']) then
+        if get_on and C:ngx_match_list(args_rules, params['uri_request_args'], 'args') then
             C:write_log('args', 'regular')
             C:return_html(config['get']['status'], get_html)
             return true
         end
-        if get_on and C:ngx_match_list(ssrf_rules, params['uri_request_args']) then
+        if get_on and C:ngx_match_list(ssrf_rules, params['uri_request_args'], 'ssrf') then
             C:write_log('ssrf', 'ssrf_args')
             C:return_html(config['get']['status'], get_html)
             return true
         end
-        if scan_on and C:ngx_match_list(vuln_rules, params['uri_request_args']) then
+        if scan_on and C:ngx_match_list(vuln_rules, params['uri_request_args'], 'vuln') then
             C:write_log('scan', 'vuln_args')
             C:return_html(config['get']['status'], get_html)
             return true
