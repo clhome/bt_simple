@@ -1580,22 +1580,55 @@ function removeCdnHeader(siteName, cdn_header_key) {
 }
 
 //设置网站防御功能
-function setSiteObjState(siteName, obj) {
-    // var loadT = layer.msg(pt('正在处理，请稍候..'), { icon: 16, time: 0 });
-    api.post('set_site_obj_open', { siteName: siteName, obj: obj } , function(data){
+// element：被点击的元素（label 开关或普通 checkbox）
+// refresh：成功后刷新方式，'detail' = 刷新站点详情弹窗，'list' = 刷新站点列表
+function setSiteObjState(siteName, obj, element, refresh) {
+    if (!element && typeof event !== 'undefined') element = event.currentTarget;
+
+    // 站点详情/列表里的开关是 <input class="btswitch"> + <label>，而 .btswitch 在
+    // 样式里是 display:none —— 真正能点的只有 label。历史实现在 label 的 onclick 里
+    // 读取关联 input 的 checked，此刻浏览器尚未翻转（display:none 的控件在部分浏览器
+    // 里根本不会翻转）→ 读到的是旧值，于是“关闭”请求实际写回了“开启”，
+    // 站点总开关永远关不掉。这里统一按「当前已渲染状态取反」计算目标状态。
+    var box = null;
+    var target = null;
+    if (element && element.tagName === 'LABEL') {
+        // 用相邻节点而不是 id/element.control 查找：详情弹窗里的 id（closecc、closeget…）
+        // 与全局配置页重名，按 id 查找可能命中另一个页面的 input。
+        box = element.previousElementSibling;
+        if (!box || typeof box.checked !== 'boolean') {
+            box = element.control || null;
+        }
+        if (box) target = !box.checked;
+    } else if (element && typeof element.checked === 'boolean') {
+        // 普通复选框：click 事件触发时 checked 已经是新状态
+        box = element;
+        target = element.checked;
+    }
+
+    if (target === null) {
+        layer.msg(pt('无法读取开关状态，请刷新页面后重试'), { icon: 2 });
+        return;
+    }
+
+    api.post('set_site_obj_open', { siteName: siteName, obj: obj, open: target ? 1 : 0 }, function(data){
         var rdata = JSON.parse(data.data);
         layer.msg(wafMsg(rdata.msg), { icon: rdata.status ? 1 : 2 });
+        if (!rdata.status) {
+            // 失败时恢复界面真实状态，避免显示与后端不一致
+            if (box) box.checked = !target;
+            return;
+        }
         setTimeout(function(){
-            siteWafConfig(siteName, 1);
-            // siteConfig();
-        },1000);
+            if (typeof refresh === 'function') {
+                refresh();
+            } else if (refresh === 'list') {
+                wafSite();
+            } else if (refresh === 'detail') {
+                if ($('#s_w_c').length) siteWafConfig(siteName, 1);
+            }
+        }, 800);
     });
-    // $.post('/plugin?action=a&name=btwaf&s=set_site_obj_open', { siteName: siteName, obj: obj }, function (rdata) {
-    //     layer.close(loadT);
-    //     site_waf_config(siteName, 1);
-    //     siteconfig();
-    //     layer.msg(rdata.msg, { icon: rdata.status ? 1 : 2 });
-    // });
 }
 
 
@@ -1672,13 +1705,13 @@ function siteWafConfig(siteName, type) {
                 <div class="lib-con-title" style="display: flex; align-items: center; height: 32px; border-bottom: #ccc 1px solid; margin-bottom: 10px; padding-bottom: 5px;">\
                     <span style="font-weight: bold; margin-right: 10px; line-height: 20px; float: none;">' + pt('网站防火墙开关') + '</span>\
                     <div class="ssh-item" style="margin-top: 0; padding: 0; margin-right: 30px; display: inline-block; vertical-align: middle;">\
-                        <input class="btswitch btswitch-ios" id="closewaf_open" type="checkbox" '+ (rdata.open ? 'checked' : '') + '>\
-                        <label class="btswitch-btn" for="closewaf_open" onclick="setSiteObjState(\''+ siteName + '\',\'open\')" style="width:2.4em;height:1.4em;margin-bottom: 0"></label>\
+                        <input class="btswitch btswitch-ios" id="swconf_open" type="checkbox" '+ (rdata.open ? 'checked' : '') + '>\
+                        <label class="btswitch-btn" for="swconf_open" onclick="setSiteObjState(\''+ siteName + '\',\'open\',this,\'detail\')" style="width:2.4em;height:1.4em;margin-bottom: 0"></label>\
                     </div>\
                     <span style="font-weight: bold; margin-right: 10px; line-height: 20px; float: none;">' + pt('Curl保护') + '</span>\
                     <div class="ssh-item" style="margin-top: 0; padding: 0; display: inline-block; vertical-align: middle;">\
-                        <input class="btswitch btswitch-ios" id="close_curl_protection" type="checkbox" '+ (rdata.curl_protection ? 'checked' : '') + '>\
-                        <label class="btswitch-btn" for="close_curl_protection" onclick="setSiteObjState(\''+ siteName + '\',\'curl_protection\')" style="width:2.4em;height:1.4em;margin-bottom: 0"></label>\
+                        <input class="btswitch btswitch-ios" id="swconf_curl_protection" type="checkbox" '+ (rdata.curl_protection ? 'checked' : '') + '>\
+                        <label class="btswitch-btn" for="swconf_curl_protection" onclick="setSiteObjState(\''+ siteName + '\',\'curl_protection\',this,\'detail\')" style="width:2.4em;height:1.4em;margin-bottom: 0"></label>\
                     </div>\
                 </div>\
                 <div class="lib-con">\
@@ -1698,8 +1731,8 @@ function siteWafConfig(siteName, type) {
                                     <td><font style="color:red;">'+ rdata.cc.cycle + '</font> ' + pt('秒内,请求同一URI累计超过') + ' <font style="color:red;">' + rdata.cc.limit + '</font> ' + pt('次,封锁IP') + ' <font style="color:red;">' + rdata.cc.endtime + '</font> ' + pt('秒') + '</td>\
                                     <td>\
                                         <div class="ssh-item" style="margin-left:0">\
-                                            <input class="btswitch btswitch-ios" id="closecc" type="checkbox" '+ (rdata.cc.open ? 'checked' : '') + '>\
-                                            <label class="btswitch-btn" for="closecc" onclick="setSiteObjState(\''+ siteName + '\',\'cc\')"></label>\
+                                            <input class="btswitch btswitch-ios" id="swconf_cc" type="checkbox" '+ (rdata.cc.open ? 'checked' : '') + '>\
+                                            <label class="btswitch-btn" for="swconf_cc" onclick="setSiteObjState(\''+ siteName + '\',\'cc\',this,\'detail\')"></label>\
                                         </div>\
                                     </td>\
                                     <td class="text-right"><a class="btlink" onclick="setCcRule('+ rdata.cc.cycle + ',' + rdata.cc.limit + ',' + rdata.cc.endtime + ',\'' + siteName + '\',' + rdata.cc.increase + ')">' + pt('设置') + '</a></td>\
@@ -1715,8 +1748,8 @@ function siteWafConfig(siteName, type) {
                                     <td>'+ pt(rdata.get.ps) + '</td>\
                                     <td>\
                                         <div class="ssh-item" style="margin-left:0">\
-                                            <input class="btswitch btswitch-ios" id="closeget" type="checkbox" '+ ((rdata.get === true || rdata.get.open) ? 'checked' : '') + '>\
-                                            <label class="btswitch-btn" for="closeget" onclick="setSiteObjState(\''+ siteName + '\',\'get\')"></label>\
+                                            <input class="btswitch btswitch-ios" id="swconf_get" type="checkbox" '+ ((rdata.get === true || rdata.get.open) ? 'checked' : '') + '>\
+                                            <label class="btswitch-btn" for="swconf_get" onclick="setSiteObjState(\''+ siteName + '\',\'get\',this,\'detail\')"></label>\
                                         </div>\
                                     </td>\
                                     <td class="text-right"><a class="btlink" onclick="setSiteObjConf(\''+ siteName + '\',\'url\')">' + pt('规则') + '</a></td>\
@@ -1725,8 +1758,8 @@ function siteWafConfig(siteName, type) {
                                     <td>'+ pt(rdata.get.ps) + '</td>\
                                     <td>\
                                         <div class="ssh-item" style="margin-left:0">\
-                                            <input class="btswitch btswitch-ios" id="closeargs" type="checkbox" '+ ((rdata.get === true || rdata.get.open) ? 'checked' : '') + '>\
-                                            <label class="btswitch-btn" for="closeargs" onclick="setSiteObjState(\''+ siteName + '\',\'get\')"></label>\
+                                            <input class="btswitch btswitch-ios" id="swconf_args" type="checkbox" '+ ((rdata.get === true || rdata.get.open) ? 'checked' : '') + '>\
+                                            <label class="btswitch-btn" for="swconf_args" onclick="setSiteObjState(\''+ siteName + '\',\'get\',this,\'detail\')"></label>\
                                         </div>\
                                     </td>\
                                     <td class="text-right"><a class="btlink" onclick="setSiteObjConf(\''+ siteName + '\',\'args\')">' + pt('规则') + '</a></td>\
@@ -1736,8 +1769,8 @@ function siteWafConfig(siteName, type) {
                                     <td>'+ pt(rdata.post.ps) + '</td>\
                                     <td>\
                                         <div class="ssh-item" style="margin-left:0">\
-                                            <input class="btswitch btswitch-ios" id="closepost" type="checkbox" '+ ((rdata.post === true || rdata.post.open) ? 'checked' : '') + '>\
-                                            <label class="btswitch-btn" for="closepost" onclick="setSiteObjState(\''+ siteName + '\',\'post\')"></label>\
+                                            <input class="btswitch btswitch-ios" id="swconf_post" type="checkbox" '+ ((rdata.post === true || rdata.post.open) ? 'checked' : '') + '>\
+                                            <label class="btswitch-btn" for="swconf_post" onclick="setSiteObjState(\''+ siteName + '\',\'post\',this,\'detail\')"></label>\
                                         </div>\
                                     </td>\
                                     <td class="text-right"><a class="btlink" onclick="setSiteObjConf(\''+ siteName + '\',\'post\')">' + pt('规则') + '</a></td>\
@@ -1747,8 +1780,8 @@ function siteWafConfig(siteName, type) {
                                     <td>'+ pt(rdata['user-agent'].ps) + '</td>\
                                     <td>\
                                         <div class="ssh-item" style="margin-left:0">\
-                                            <input class="btswitch btswitch-ios" id="closeua" type="checkbox" '+ ((rdata['user-agent'] === true || rdata['user-agent'].open) ? 'checked' : '') + '>\
-                                            <label class="btswitch-btn" for="closeua" onclick="setSiteObjState(\''+ siteName + '\',\'user-agent\')"></label>\
+                                            <input class="btswitch btswitch-ios" id="swconf_ua" type="checkbox" '+ ((rdata['user-agent'] === true || rdata['user-agent'].open) ? 'checked' : '') + '>\
+                                            <label class="btswitch-btn" for="swconf_ua" onclick="setSiteObjState(\''+ siteName + '\',\'user-agent\',this,\'detail\')"></label>\
                                         </div>\
                                     </td>\
                                     <td class="text-right"><a class="btlink" onclick="setSiteObjConf(\''+ siteName + '\',\'user_agent\')">' + pt('规则') + '</a></td>\
@@ -1758,8 +1791,8 @@ function siteWafConfig(siteName, type) {
                                     <td>'+ pt(rdata.cookie.ps) + '</td>\
                                     <td>\
                                     <div class="ssh-item" style="margin-left:0">\
-                                        <input class="btswitch btswitch-ios" id="closecookie" type="checkbox" '+ ((rdata.cookie === true || rdata.cookie.open) ? 'checked' : '') + '>\
-                                        <label class="btswitch-btn" for="closecookie" onclick="setSiteObjState(\''+ siteName + '\',\'cookie\')"></label>\
+                                        <input class="btswitch btswitch-ios" id="swconf_cookie" type="checkbox" '+ ((rdata.cookie === true || rdata.cookie.open) ? 'checked' : '') + '>\
+                                        <label class="btswitch-btn" for="swconf_cookie" onclick="setSiteObjState(\''+ siteName + '\',\'cookie\',this,\'detail\')"></label>\
                                     </div>\
                                     </td>\
                                     <td class="text-right"><a class="btlink" onclick="setSiteObjConf(\''+ siteName + '\',\'cookie\')">' + pt('规则') + '</a></td>\
@@ -1768,8 +1801,8 @@ function siteWafConfig(siteName, type) {
                                     <td>' + pt('常见扫描器') + '</td><td>'+ rdata.scan.ps + '</td>\
                                     <td>\
                                         <div class="ssh-item" style="margin-left:0">\
-                                            <input class="btswitch btswitch-ios" id="closescan" type="checkbox" '+ ((rdata.scan === true || rdata.scan.open) ? 'checked' : '') + '>\
-                                            <label class="btswitch-btn" for="closescan" onclick="setSiteObjState(\''+ siteName + '\',\'scan\')"></label>\
+                                            <input class="btswitch btswitch-ios" id="swconf_scan" type="checkbox" '+ ((rdata.scan === true || rdata.scan.open) ? 'checked' : '') + '>\
+                                            <label class="btswitch-btn" for="swconf_scan" onclick="setSiteObjState(\''+ siteName + '\',\'scan\',this,\'detail\')"></label>\
                                         </div>\
                                     </td>\
                                     <td class="text-right"><a class="btlink" onclick="scanRule()">' + pt('设置') + '</a></td>\
@@ -1779,8 +1812,8 @@ function siteWafConfig(siteName, type) {
                                     <td>' + pt('该站点使用了CDN,启用后方可正确获取客户IP') + '</td>\
                                     <td>\
                                         <div class="ssh-item" style="margin-left:0">\
-                                            <input class="btswitch btswitch-ios" id="closecdn" type="checkbox" '+ (rdata.cdn ? 'checked' : '') + '>\
-                                            <label class="btswitch-btn" for="closecdn" onclick="setSiteObjState(\''+ siteName + '\',\'cdn\')"></label>\
+                                            <input class="btswitch btswitch-ios" id="swconf_cdn" type="checkbox" '+ (rdata.cdn ? 'checked' : '') + '>\
+                                            <label class="btswitch-btn" for="swconf_cdn" onclick="setSiteObjState(\''+ siteName + '\',\'cdn\',this,\'detail\')"></label>\
                                         </div>\
                                     </td>\
                                     <td class="text-right"><a class="btlink" onclick="cdnHeader(\''+ siteName + '\')">' + pt('设置') + '</a></td>\
@@ -1821,17 +1854,17 @@ function wafSite(){
             i += 1;
             tbody += '<tr>\
                     <td><a onclick="siteWafConfig(\''+ k + '\')" class="sitename btlink" title="' + k + '">' + k + '</a></td>\
-                    <td><input onclick="setSiteObjState(\''+ k + '\',\'curl_protection\')" type="checkbox" ' + (v.curl_protection ? 'checked' : '') + '></td>\
-                    <td><input onclick="setSiteObjState(\''+ k + '\',\'get\')" type="checkbox" ' + ((v.get === true || v.get.open) ? 'checked' : '') + '><span class="' + back_css(v.total[1].value) + '" title="' + pt('拦截GET渗透次数:') + v.total[1].value + '">' + v.total[1].value + '</span></td>\
-                    <td><input onclick="setSiteObjState(\''+ k + '\',\'post\')"  type="checkbox" ' + ((v.post === true || v.post.open) ? 'checked' : '') + '><span class="' + back_css(v.total[0].value) + '"  title="' + pt('拦截POST渗透次数:') + v.total[0].value + '">' + v.total[0].value + '</span></td>\
-                    <td><input onclick="setSiteObjState(\''+ k + '\',\'user-agent\')"  type="checkbox" ' + ((v['user-agent'] === true || v['user-agent'].open) ? 'checked' : '') + '><span class="' + back_css(v.total[3].value) + '" title="' + pt('拦截恶意User-Agent次数:') + v.total[3].value + '">' + v.total[3].value + '</span></td>\
-                    <td><input onclick="setSiteObjState(\''+ k + '\',\'cookie\')"  type="checkbox" ' + ((v.cookie === true || v.cookie.open) ? 'checked' : '') + '><span class="' + back_css(v.total[4].value) + '" title="' + pt('拦截Cookie渗透次数:') + v.total[4].value + '">' + v.total[4].value + '</span></td>\
-                    <td><input onclick="setSiteObjState(\''+ k + '\',\'cdn\')"  type="checkbox" ' + (v.cdn ? 'checked' : '') + '></td>\
-                    <td><input onclick="setSiteObjState(\''+ k + '\',\'cc\')"  type="checkbox" ' + (v.cc.open ? 'checked' : '') + '><span class="' + back_css(v.total[2].value) + '" title="' + pt('拦截CC攻击次数:') + v.total[2].value + '">' + v.total[2].value + '</span></td>\
+                    <td><input onclick="setSiteObjState(\''+ k + '\',\'curl_protection\',this,\'list\')" type="checkbox" ' + (v.curl_protection ? 'checked' : '') + '></td>\
+                    <td><input onclick="setSiteObjState(\''+ k + '\',\'get\',this,\'list\')" type="checkbox" ' + ((v.get === true || v.get.open) ? 'checked' : '') + '><span class="' + back_css(v.total[1].value) + '" title="' + pt('拦截GET渗透次数:') + v.total[1].value + '">' + v.total[1].value + '</span></td>\
+                    <td><input onclick="setSiteObjState(\''+ k + '\',\'post\',this,\'list\')"  type="checkbox" ' + ((v.post === true || v.post.open) ? 'checked' : '') + '><span class="' + back_css(v.total[0].value) + '"  title="' + pt('拦截POST渗透次数:') + v.total[0].value + '">' + v.total[0].value + '</span></td>\
+                    <td><input onclick="setSiteObjState(\''+ k + '\',\'user-agent\',this,\'list\')"  type="checkbox" ' + ((v['user-agent'] === true || v['user-agent'].open) ? 'checked' : '') + '><span class="' + back_css(v.total[3].value) + '" title="' + pt('拦截恶意User-Agent次数:') + v.total[3].value + '">' + v.total[3].value + '</span></td>\
+                    <td><input onclick="setSiteObjState(\''+ k + '\',\'cookie\',this,\'list\')"  type="checkbox" ' + ((v.cookie === true || v.cookie.open) ? 'checked' : '') + '><span class="' + back_css(v.total[4].value) + '" title="' + pt('拦截Cookie渗透次数:') + v.total[4].value + '">' + v.total[4].value + '</span></td>\
+                    <td><input onclick="setSiteObjState(\''+ k + '\',\'cdn\',this,\'list\')"  type="checkbox" ' + (v.cdn ? 'checked' : '') + '></td>\
+                    <td><input onclick="setSiteObjState(\''+ k + '\',\'cc\',this,\'list\')"  type="checkbox" ' + (v.cc.open ? 'checked' : '') + '><span class="' + back_css(v.total[2].value) + '" title="' + pt('拦截CC攻击次数:') + v.total[2].value + '">' + v.total[2].value + '</span></td>\
                     <td>\
                         <div class="ssh-item" style="margin-left:0">\
                             <input class="btswitch btswitch-ios" id="closeget_'+ i + '" type="checkbox" ' + (v.open ? 'checked' : '') + '>\
-                            <label class="btswitch-btn" for="closeget_'+ i + '" onclick="setSiteObjState(\'' + k + '\',\'open\')"></label>\
+                            <label class="btswitch-btn" for="closeget_'+ i + '" onclick="setSiteObjState(\'' + k + '\',\'open\',this,\'list\')"></label>\
                         </div>\
                     </td>\
                     <td class="text-right"><a onclick="wafLogs(\''+ k + '\')" class="btlink ' + (v.log_size > 0 ? 'dot' : '') + '">' + pt('日志') + '</a> </td>\

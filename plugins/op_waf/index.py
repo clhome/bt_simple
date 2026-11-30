@@ -854,12 +854,28 @@ def autoMakeConfig(conf_reload=False, cp_reload=False):
 def setConfRestartWeb():
     if not hasattr(yf, 'isYufengPanel') or not yf.isYufengPanel():
         return yf.returnJson(False, __import__('base64').b64decode('5oKo55qE6Z2i5p2/546v5aKD5LiN5Yy56YWN77yM6K+36LCo5oWO5L2/55So77yB').decode('utf-8'))
+
+    # 仅覆盖插件源码不会替换 Nginx 正在执行的 Lua；保存任何配置时先校准引擎，
+    # 避免面板显示新配置已保存，旧工作进程却继续按旧规则拦截。
+    if makeOpDstRunLua(conf_reload=True) is not True:
+        return False
     autoMakeConfig(True, False)
-    # 优先平滑 reload，保障长连接与在线请求不被强制掐断
-    res = yf.opWeb('reload')
-    if not res:
-        yf.opWeb('stop')
-        yf.opWeb('start')
+
+    check_res = yf.checkWebConfig()
+    if check_res is not True:
+        _log.error('[op_waf] 配置检查失败，未重载 OpenResty: %s', check_res)
+        return False
+
+    # yf.opWeb('reload') 是异步定时器，无论实际 reload 是否成功都会返回 True。
+    # 这里同步调用 nginx -s reload 并检查退出码，杜绝开关保存假成功。
+    # 必须显式 -c：与 checkWebConfig 同源，避免自定义 prefix 下找不到 pid 而误报成功。
+    op_dir = yf.getServerDir() + '/openresty/nginx'
+    rc, _out, err = yf.execShellRc([op_dir + '/sbin/nginx', '-s', 'reload',
+                                    '-c', op_dir + '/conf/nginx.conf'], shell=False)
+    if rc != 0:
+        _log.error('[op_waf] OpenResty reload 失败: %s', err)
+        return False
+    return True
 
 
 def restartWeb():
@@ -2381,12 +2397,16 @@ def setObjOpen():
 
 def setSiteObjOpen():
     args = getArgs()
-    data = checkArgs(args, ['siteName', 'obj'])
+    data = checkArgs(args, ['siteName', 'obj', 'open'])
     if not data[0]:
         return data[1]
 
     siteName = args['siteName']
     obj = args['obj']
+    open_raw = str(args.get('open', '')).strip().lower()
+    if open_raw not in ('1', '0', 'true', 'false'):
+        return yf.returnJson(False, '参数格式错误!')
+    want_open = open_raw in ('1', 'true')
 
     path = getJsonPath('site')
     content = yf.readFile(path)
@@ -2397,26 +2417,25 @@ def setSiteObjOpen():
     if not isinstance(content, dict) or siteName not in content:
         return yf.returnJson(False, '站点不存在!')
 
+    # 幂等写入用户选择的目标状态，禁止“读取旧值后取反”。
+    # 重复请求、双击或页面状态落后时，取反式接口会把关闭重新变成开启。
+    if not isinstance(content[siteName], dict):
+        return yf.returnJson(False, '站点防护开关保存失败')
     if obj not in content[siteName]:
-        content[siteName][obj] = True
-    elif type(content[siteName][obj]) == bool:
-        if content[siteName][obj]:
-            content[siteName][obj] = False
-        else:
-            content[siteName][obj] = True
+        return yf.returnJson(False, '不存在!')
+    if isinstance(content[siteName][obj], bool):
+        content[siteName][obj] = want_open
     elif isinstance(content[siteName][obj], dict) and 'open' in content[siteName][obj]:
-        if content[siteName][obj]['open']:
-            content[siteName][obj]['open'] = False
-        else:
-            content[siteName][obj]['open'] = True
+        content[siteName][obj]['open'] = want_open
     else:
         return yf.returnJson(False, '不存在!')
 
     cjson = yf.getJson(content)
     if not yf.writeFile(path, cjson):
         return yf.returnJson(False, '站点防护开关保存失败')
-    setConfRestartWeb()
-    return yf.returnJson(True, '设置成功!')
+    if setConfRestartWeb() is not True:
+        return yf.returnJson(False, '配置已保存，但防火墙运行配置重载失败，请检查 OpenResty 错误日志!')
+    return yf.returnJson(True, '设置成功!', {'siteName': siteName, 'obj': obj, 'open': want_open})
 
 
 def getWafSrceen():

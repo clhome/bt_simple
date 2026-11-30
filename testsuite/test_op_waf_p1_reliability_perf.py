@@ -70,8 +70,13 @@ def test_p1_smooth_reload():
     with open(index_file, 'r', encoding='utf-8') as f:
         content = f.read()
 
-    assert "res = yf.opWeb('reload')" in content, "setConfRestartWeb 未优先使用 reload 平滑重载"
-    print("✓ 平滑 reload 逻辑检查通过!")
+    # nginx -s reload 本身是平滑重载；必须同步检查退出码，避免异步入队即假成功。
+    assert "yf.checkWebConfig()" in content, "reload 前未校验 Nginx 配置"
+    assert "'-s'" in content and "'reload'" in content, "未同步执行平滑 reload"
+    assert "'-c'" in content, "reload 未显式指定 nginx.conf，可能找不到 pid"
+    assert "yf.execShellRc(" in content and "shell=False" in content, "reload 必须走 argv 列表（不经 shell 解析）"
+    assert "if rc != 0:" in content, "未检查 reload 退出码"
+    print("✓ 可验证的平滑 reload 逻辑检查通过!")
 
 if __name__ == '__main__':
     test_p1_lua_global_variables()

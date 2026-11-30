@@ -1750,6 +1750,37 @@ download_code() {
     log_info "代码下载完成"
 }
 
+# 已安装的 OP WAF 使用独立的运行时 Lua，不会随插件源码覆盖自动更新。
+# 部署后主动校准引擎并 reload，避免站点配置已关闭而旧工作进程继续拦截。
+sync_op_waf_runtime_after_deploy() {
+    local waf_entry="${PANEL_DIR}/plugins/op_waf/index.py"
+    local waf_runtime="/www/server/op_waf/waf/config.json"
+    local python_bin
+
+    if [ ! -f "$waf_entry" ] || [ ! -f "$waf_runtime" ]; then
+        return 0
+    fi
+
+    python_bin=$(panel_py_bin)
+    log_info "同步 OP WAF 运行时引擎并重载 OpenResty..."
+    if ! (cd "$PANEL_DIR" && "$python_bin" - <<'YF_OP_WAF_SYNC'
+import sys
+from web.core import yf
+
+sys.path.insert(0, yf.getPluginDir() + '/op_waf')
+import index as op_waf
+
+if not op_waf.isOpenrestyInstalled():
+    sys.exit(0)
+if op_waf.setConfRestartWeb() is not True:
+    sys.exit('OP WAF 运行配置重载失败，请检查 OpenResty 配置及错误日志')
+YF_OP_WAF_SYNC
+    ); then
+        log_error "OP WAF 运行时同步失败，请检查 OpenResty 配置后手动重载"
+        return 1
+    fi
+}
+
 # 将代码部署到面板目录
 deploy_code() {
     local src="/tmp/bt_simple_deploy"
@@ -1777,6 +1808,8 @@ deploy_code() {
         done
         log_info "插件管理器更新完成"
     fi
+
+    sync_op_waf_runtime_after_deploy || return 1
 
     # 确保目录权限
     chmod 755 ${PANEL_DIR}/data 2>/dev/null

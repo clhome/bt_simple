@@ -38,6 +38,8 @@ class TestOpWafSiteSwitch(unittest.TestCase):
             cls.init_src = f.read()
         with open(cls.log_path, 'r', encoding='utf-8') as f:
             cls.log_src = f.read()
+        with open(os.path.join(base_dir, 'plugins', 'op_waf', 'index.py'), 'r', encoding='utf-8') as f:
+            cls.index_src = f.read()
 
     def _is_site_config_body(self):
         m = re.search(r"function _M\.is_site_config\(self,cname\)(.*?)\nend\n", self.common_src, re.S)
@@ -121,7 +123,50 @@ class TestOpWafSiteSwitch(unittest.TestCase):
         """全局关闭后日志阶段不得继续累计 404 并封禁 IP"""
         self.assertIn("config['open'] == false", self.log_src)
 
-    def test_10_engine_version_mark_synced(self):
+    def test_10_save_switch_syncs_engine_and_checks_reload(self):
+        """保存后必须校准执行引擎，nginx -t/reload 失败不得提示设置成功"""
+        reload_body = re.search(r"def setConfRestartWeb\(\):(.*?)\n\ndef restartWeb",
+                                self.index_src, re.S)
+        self.assertIsNotNone(reload_body)
+        reload_body = reload_body.group(1)
+        self.assertIn("makeOpDstRunLua(conf_reload=True)", reload_body)
+        self.assertIn("yf.checkWebConfig()", reload_body)
+        self.assertIn("'-s', 'reload'", reload_body)
+        self.assertIn("'-c'", reload_body, "reload 必须显式指定 nginx.conf，避免自定义 prefix 下找不到 pid")
+        self.assertIn("yf.execShellRc([op_dir + '/sbin/nginx'", reload_body)
+        self.assertIn("shell=False", reload_body)
+        self.assertIn("if rc != 0:", reload_body)
+
+        save_body = re.search(r"def setSiteObjOpen\(\):(.*?)\n\ndef getWafSrceen",
+                              self.index_src, re.S)
+        self.assertIsNotNone(save_body)
+        save_body = save_body.group(1)
+        self.assertIn("if setConfRestartWeb() is not True:", save_body)
+        self.assertIn("['siteName', 'obj', 'open']", save_body)
+        self.assertIn("want_open", save_body)
+        self.assertNotIn("content[siteName][obj] = not", save_body,
+                         "不得再取反写入，重复关闭请求必须幂等")
+
+        js_path = os.path.join(base_dir, 'plugins', 'op_waf', 'js', 'op_waf.js')
+        with open(js_path, 'r', encoding='utf-8') as f:
+            js_src = f.read()
+        self.assertIn("open: target ? 1 : 0", js_src)
+        # 开关必须显式传入被点击元素：只有拿到 <label> 相邻的 checkbox 才能按
+        # “当前已渲染状态取反”计算目标值。不传元素时读到的是翻转前的旧值，
+        # 这正是站点总开关（监控）关不掉的直接原因。
+        calls = re.findall(r"setSiteObjState\((?!siteName)[^)]*\)", js_src)
+        self.assertGreaterEqual(len(calls), 18, "站点列表与详情页的开关数量不对")
+        for call in calls:
+            self.assertIn(",this,", call,
+                          "开关必须把被点击元素 this 传给 setSiteObjState: %s" % call)
+        self.assertIn(r",this,\'list\')", js_src, "站点列表开关必须传 this 并传刷新方式 list")
+        self.assertIn(r",this,\'detail\')", js_src, "站点详情开关必须传 this 并传刷新方式 detail")
+        self.assertIn("target = !box.checked", js_src,
+                      "label 开关必须按“已渲染状态取反”计算目标状态")
+        self.assertIn("box.checked = !target", js_src, "保存失败时必须把开关恢复到真实状态")
+        self.assertIn("swconf_open", js_src, "详情弹窗开关 id 必须与全局页前缀区分，避免同名串台")
+
+    def test_11_engine_version_mark_synced(self):
         """引擎版本标记必须与 index.py 中的常量一致，才能驱动升级自愈"""
         mark = waf_index.WAF_ENGINE_MARK
         self.assertTrue(mark.startswith('waf-engine-version: '), "WAF_ENGINE_MARK 格式错误")
