@@ -87,7 +87,41 @@ class TestOpWafSiteSwitch(unittest.TestCase):
         self.assertIn("C:is_site_config('scan')", self.log_src)
         self.assertIn("C:is_site_config('log')", self.log_src)
 
-    def test_06_engine_version_mark_synced(self):
+    def test_06_all_access_checks_respect_master_switch(self):
+        """全局/站点总开关必须在方法与走私检查之前短路整条访问规则链"""
+        body = re.search(r"function run_app_waf\(\)(.*?)\nend\n\n\nlocal function waf\(\)",
+                         self.init_src, re.S)
+        self.assertIsNotNone(body, "无法定位 run_app_waf")
+        body = body.group(1)
+        for check in ("waf_method()", "waf_smuggling()", "waf_ip_black()",
+                      "waf_drop_ip()", "waf_cc()", "waf_post()"):
+            self.assertIn(check, body)
+        master_pos = body.index("C:is_site_config('open')")
+        for check in ("waf_method()", "waf_smuggling()"):
+            self.assertLess(master_pos, body.index(check),
+                            "%s 不得绕过站点总开关" % check)
+        self.assertIn("config['open'] == false", body, "全局 open=false 必须关闭访问阶段防护")
+        self.assertIn("type(site_config[server_name]) ~= 'table'", body,
+                      "无站点配置的域名不得绕过总开关进入默认拦截")
+        self.assertLess(body.index("min_route()"), master_pos, "内部解封路由应保留")
+
+    def test_07_cc_switch_gates_safe_verify(self):
+        """关闭 CC 后不能继续弹强制安全验证页"""
+        body = re.search(r"local function waf_cc_increase\(\)(.*?)\nend\n", self.init_src, re.S)
+        self.assertIsNotNone(body)
+        self.assertIn("C:is_site_config('cc')", body.group(1))
+
+    def test_08_curl_uses_its_own_site_switch(self):
+        """CURL 子开关独立于 UA 规则表，关闭 CURL 即直接放行该分支"""
+        body = re.search(r"local function waf_curl\(\)(.*?)\nend\n", self.init_src, re.S)
+        self.assertIsNotNone(body)
+        self.assertIn("C:is_site_config('curl_protection')", body.group(1))
+
+    def test_09_global_switch_gates_404_log_blocking(self):
+        """全局关闭后日志阶段不得继续累计 404 并封禁 IP"""
+        self.assertIn("config['open'] == false", self.log_src)
+
+    def test_10_engine_version_mark_synced(self):
         """引擎版本标记必须与 index.py 中的常量一致，才能驱动升级自愈"""
         mark = waf_index.WAF_ENGINE_MARK
         self.assertTrue(mark.startswith('waf-engine-version: '), "WAF_ENGINE_MARK 格式错误")

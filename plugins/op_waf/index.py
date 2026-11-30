@@ -650,7 +650,7 @@ def cleanUserAgentJsonRule():
 # WAF 引擎版本标记：必须与 waf/lua/init.lua、log.lua 首行注释完全一致。
 # 老用户升级时，运行目录（web_conf/nginx/lua）里的 Lua 引擎不会自动更新，
 # 这里用标记做一次幂等的「引擎自愈」，避免"源码已修但线上仍跑旧引擎"。
-WAF_ENGINE_VER = '1.7.1'
+WAF_ENGINE_VER = '1.7.2'
 WAF_ENGINE_MARK = 'waf-engine-version: ' + WAF_ENGINE_VER
 
 

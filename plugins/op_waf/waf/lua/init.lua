@@ -1,5 +1,5 @@
 
--- waf-engine-version: 1.7.1
+-- waf-engine-version: 1.7.2
 local json = require "cjson"
 local ngx_match = ngx.re.find
 
@@ -391,11 +391,8 @@ local function waf_curl()
     if not ua or type(ua) ~= "string" then return false end
     if not ngx.re.find(ua, "curl", "ijo") then return false end
 
-    -- 检查站点配置是否开启了 curl 保护
-    local site_cfg = site_config[server_name]
-    if site_cfg and site_cfg['curl_protection'] == false then
-        return false  -- 关闭了 curl 保护，放行，跳过拦截
-    end
+    -- CURL 是独立于 UA 规则表的站点级防护，只受自己的子开关控制。
+    if not C:is_site_config('curl_protection') then return false end
 
     -- 默认拦截 curl (开启了 curl 保护)
     C:write_log('user_agent', 'curl blocked')
@@ -570,6 +567,8 @@ end
 
 --强制验证是否使用正常浏览器访问网站
 local function waf_cc_increase()
+    -- 强制安全验证属于 CC 防御链，站点关闭 CC 后不能继续弹挑战页。
+    if not C:is_site_config('cc') then return false end
     if not is_open_waf_cc_increase() then return false end
 
     local ip = params['ip']
@@ -1152,6 +1151,16 @@ local function waf_seo_white()
 end
 
 function run_app_waf()
+    -- 内部管理路由与站点防护开关无关，保留面板解封能力。
+    min_route()
+
+    -- 总开关必须覆盖所有访问阶段拦截，包括请求方法、请求走私、IP 黑名单、
+    -- 地区限制和上传检查；不能只包住后面的常规规则链。
+    if config['open'] == false then return false end
+    if type(site_config[server_name]) ~= 'table' or not C:is_site_config('open') then
+        return false
+    end
+
     if waf_method() then return true end
     if waf_smuggling() then return true end
 
@@ -1162,7 +1171,6 @@ function run_app_waf()
         return false
     end
     
-    min_route()
     -- C:D("min_route")
 
     if site_config[server_name] and site_config[server_name]['open'] then

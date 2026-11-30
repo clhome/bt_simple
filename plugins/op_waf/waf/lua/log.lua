@@ -1,4 +1,4 @@
--- waf-engine-version: 1.7.1
+-- waf-engine-version: 1.7.2
 local json = require "cjson"
 local __WAF = require "waf_common"
 local C = __WAF:getInstance()
@@ -16,6 +16,8 @@ C:setParams({ server_name = server_name })
 local ok, err = pcall(function()
     local status = ngx.status
     if status ~= 404 then return end
+
+    if config['open'] == false then return end
 
     -- 站点级开关必须被尊重：
     -- 1. 站点整体关闭时不做任何 404 统计与封锁；
