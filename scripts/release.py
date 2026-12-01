@@ -50,7 +50,23 @@ def print_error(msg):
     print(f"{COLOR_RED}[ERROR]{COLOR_RESET} {msg}")
 
 
-def run_git(args, check=True, capture=True):
+def format_git_error(exc):
+    """提取 Git 命令或子进程失败时的详细原因（优先 stderr，其次 stdout）"""
+    parts = []
+    stderr = (getattr(exc, "stderr", None) or "").strip()
+    stdout = (getattr(exc, "stdout", None) or "").strip()
+    if stderr:
+        parts.append(stderr)
+    if stdout and stdout != stderr:
+        parts.append(stdout)
+    if parts:
+        return "\n".join(parts)
+    if hasattr(exc, "returncode"):
+        return f"命令退出码: {exc.returncode}"
+    return str(exc) or "未知错误"
+
+
+def run_git(args, check=True, capture=True, print_on_error=True):
     """跨平台运行 git 命令"""
     cmd = ["git"] + args
     try:
@@ -66,8 +82,10 @@ def run_git(args, check=True, capture=True):
         )
         return res
     except subprocess.CalledProcessError as e:
-        if capture and e.stderr:
-            print_error(f"Git 命令失败: git {' '.join(args)}\n{e.stderr.strip()}")
+        if print_on_error and capture:
+            detail = format_git_error(e)
+            if detail:
+                print_error(f"Git 命令失败: git {' '.join(args)}\n{detail}")
         raise
 
 
@@ -134,6 +152,62 @@ def validate_version(ver):
     return bool(re.match(r"^\d+(?:\.\d+)*(?:-[a-zA-Z0-9_\-\.]+)?$", ver))
 
 
+def commit_release_changes(stage_all, version_file_rel, commit_msg):
+    """暂存并提交版本变更，失败时打印原因并返回 False"""
+    try:
+        if stage_all:
+            print_info("正在暂存所有更改 (git add -A)...")
+            run_git(["add", "-A"], print_on_error=False)
+        else:
+            print_info(f"正在暂存版本文件 (git add {version_file_rel})...")
+            run_git(["add", version_file_rel], print_on_error=False)
+
+        print_info(f"正在提交 commit: '{commit_msg}'...")
+        run_git(["commit", "-m", commit_msg], print_on_error=False)
+        print_success("Git commit 提交成功！")
+        return True
+    except (subprocess.CalledProcessError, OSError) as e:
+        print_error(f"Git 提交失败，已终止后续创建 Tag 与推送。\n失败原因: {format_git_error(e)}")
+        return False
+
+
+def create_release_tag(tag_name, commit_msg, tag_force=False):
+    """创建 Git Tag，成功返回 True；失败时打印失败原因并返回 False"""
+    tag_cmd = ["tag", "-a", tag_name, "-m", commit_msg]
+    if tag_force:
+        tag_cmd.append("-f")
+
+    print_info(f"正在创建 Tag: {tag_name}...")
+    try:
+        run_git(tag_cmd, print_on_error=False)
+    except (subprocess.CalledProcessError, OSError) as e:
+        print_error(f"Tag [{tag_name}] 创建失败，不做后续推送。\n失败原因: {format_git_error(e)}")
+        return False
+
+    print_success(f"Tag [{tag_name}] 创建成功！")
+    return True
+
+
+def push_release_to_origin(current_branch, tag_name, tag_force=False):
+    """直接推送当前分支与 Tag 到远程 origin，失败时打印原因并返回 False"""
+    tag_push_args = ["push", "origin", tag_name]
+    if tag_force:
+        tag_push_args.append("-f")
+
+    print_info(f"正在推送分支 {current_branch} 到 origin...")
+    try:
+        run_git(["push", "origin", current_branch], capture=False, print_on_error=False)
+        print_info(f"正在推送 Tag {tag_name} 到 origin...")
+        run_git(tag_push_args, capture=False, print_on_error=False)
+        print_success(f"分支与 Tag [{tag_name}] 已成功推送到远程仓库！")
+        return True
+    except (subprocess.CalledProcessError, OSError) as e:
+        print_error(f"推送到远程仓库失败 ({format_git_error(e)})，请检查网络或权限后手动推送:")
+        print(f"  git push origin {current_branch}")
+        print(f"  git push origin {'-f ' if tag_force else ''}{tag_name}")
+        return False
+
+
 def main():
     # 启用 Windows 控制台 ANSI 颜色
     if sys.platform == "win32":
@@ -197,7 +271,11 @@ def main():
     # 1. 版本号是否需要更新写回文件
     if target_ver != current_ver:
         print_info(f"正在更新 {VERSION_FILE} -> APP_VERSION = '{target_ver}'...")
-        update_app_version_file(target_ver, original_content)
+        try:
+            update_app_version_file(target_ver, original_content)
+        except Exception as e:
+            print_error(f"更新版本号文件失败: {e}")
+            return 1
         print_success("版本号文件更新成功！")
         commit_needed = True
     else:
@@ -232,48 +310,18 @@ def main():
 
     # 3. 执行 Git Commit (若需要)
     if commit_needed:
-        if stage_all:
-            print_info("正在暂存所有更改 (git add -A)...")
-            run_git(["add", "-A"])
-        else:
-            print_info(f"正在暂存版本文件 (git add {version_file_rel})...")
-            run_git(["add", version_file_rel])
-
-        print_info(f"正在提交 commit: '{commit_msg}'...")
-        run_git(["commit", "-m", commit_msg])
-        print_success("Git commit 提交成功！")
+        if not commit_release_changes(stage_all, version_file_rel, commit_msg):
+            return 1
     else:
         print_info("无需新的 Git commit (文件版本号未变动且无待暂存更改)。")
 
-    # 4. 执行 Git Tag
-    tag_cmd = ["tag", "-a", tag_name, "-m", commit_msg]
-    if tag_force:
-        tag_cmd.append("-f")
+    # 4. 执行 Git Tag（失败则直接显示失败原因并终止，不做后续推送）
+    if not create_release_tag(tag_name, commit_msg, tag_force=tag_force):
+        return 1
 
-    print_info(f"正在创建 Tag: {tag_name}...")
-    run_git(tag_cmd)
-    print_success(f"Tag [{tag_name}] 创建成功！")
-
-    # 5. 询问是否推送到远程
-    push_choice = input(f"\n是否立即推送到远程 origin (分支: {current_branch}, Tag: {tag_name})? [Y/n]: ").strip().lower()
-    if push_choice in ("", "y", "yes"):
-        print_info(f"正在推送分支 {current_branch} 到 origin...")
-        try:
-            run_git(["push", "origin", current_branch], capture=False)
-            print_info(f"正在推送 Tag {tag_name} 到 origin...")
-            tag_push_args = ["push", "origin", tag_name]
-            if tag_force:
-                tag_push_args.append("-f")
-            run_git(tag_push_args, capture=False)
-            print_success(f"分支与 Tag [{tag_name}] 已成功推送到远程仓库！")
-        except subprocess.CalledProcessError:
-            print_error("推送到远程仓库时遇到错误，请检查网络或权限后手动推送:")
-            print(f"  git push origin {current_branch}")
-            print(f"  git push origin {tag_name}")
-    else:
-        print_info("跳过推送远程。稍后你可手动执行:")
-        print(f"  git push origin {current_branch}")
-        print(f"  git push origin {tag_name}")
+    # 5. Tag 创建成功后默认直接推送到远程，不再提示确认
+    if not push_release_to_origin(current_branch, tag_name, tag_force=tag_force):
+        return 1
 
     print("\n" + "=" * 60)
     print_success(f"版本发布完成: {target_ver} ({tag_name})")
