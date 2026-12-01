@@ -586,16 +586,17 @@ class TestSiteListUi(unittest.TestCase):
 
     HTML = os.path.join(PLUGIN, 'index.html')
 
-    def test_01_self_check_button_moved_to_footer(self):
+    def test_01_self_check_button_bottom_left_same_row_as_footer(self):
         html = _read(self.HTML)
-        footer = html[html.index('id="yufeng-footer"'):]
-        self.assertIn('id="wafSelfCheckBtn"', footer, '配置自检按钮必须位于页脚同一行')
-        self.assertLess(footer.index('wafSelfCheckBtn'),
-                        footer.index('<span style="opacity: 0.8;">衢州御风科技有限公司 出品'),
-                        '按钮应在出品署名左侧同一行')
-        self.assertIn("$('#wafSelfCheckBtn').show()", html)
-        self.assertIn("$('#wafSelfCheckBtn').hide()", html)
-        # 仅站点配置页显示
+        # 按钮独立容器：绝对定位，与页脚同一行（bottom:10px），靠内容区左边缘
+        self.assertIn('id="wafSiteTools"', html)
+        seg = html[html.index('id="wafSiteTools"'):html.index('wafSelfCheckBtn')]
+        self.assertIn('position: absolute; bottom: 10px; left: 140px', seg,
+                      '配置自检应位于底部左侧（与页脚同一行，left 对齐内容区）')
+        self.assertIn('id="wafSelfCheckBtn"', html)
+        # 只在站点配置页显示
+        self.assertIn("$('#wafSiteTools').show()", html)
+        self.assertIn("$('#wafSiteTools').hide()", html)
         self.assertIn("oc.indexOf('wafSite')", html)
 
     def test_02_no_extra_toolbar_row_in_site_list(self):
