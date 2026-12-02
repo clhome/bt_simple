@@ -17,14 +17,23 @@ function monitorFailMsg() {
   return (window.lan && lan.public && lan.public.CONNECT_ERR) || t('public.CONNECT_ERR', '连接服务器失败!');
 }
 
+// 是否开启英伟达 GPU 监控展示（与面板设置 gpu_detect 保持同步）
+function isGpuMonitorEnabled() {
+  var el = document.getElementById('compute_view');
+  return !!(el && el.getAttribute('data-gpu-detect') === 'yes');
+}
+
 // 图表放大功能
 function enlargeChart(chartId, title) {
   if (!window.chartInstances[chartId]) {
     return layer.msg((window.lan && lan.control && lan.control.the_chart_has_not) || t('control.the_chart_has_not', '图表未加载完成'));
   }
   if (!title) {
+    var computeTitle = isGpuMonitorEnabled()
+      ? ((window.lan && lan.control && lan.control.compute_resources_gpu) || t('control.compute_resources_gpu', '计算资源 (CPU & 内存 & GPU)'))
+      : ((window.lan && lan.control && lan.control.compute_resources) || t('control.compute_resources', '计算资源 (CPU & 内存)'));
     var titleMap = {
-      'compute_view': (window.lan && lan.control && lan.control.compute_resources) || t('control.compute_resources', '计算资源 (CPU & 内存)'),
+      'compute_view': computeTitle,
       'getload_average_view': (window.lan && lan.control && lan.control.average_load) || t('control.average_load', '平均负载 (1/5/15分钟)'),
       'diskview': (window.lan && lan.control && lan.control.disk_io) || t('control.disk_io', '磁盘 I/O'),
       'network': (window.lan && lan.control && lan.control.net_io) || t('control.net_io', '网络 I/O')
@@ -91,7 +100,7 @@ function getTimeRangeByDay(day) {
 
 // 时序数据智能均值降采样算法（Bucket Averaging）
 // 当采样点过多时（如 24 小时 1440 点、7 天 10080 点），按等时间窗口取均值，稳定在约 288 点左右
-function aggregateSeries(rdata, fields, maxPoints) {
+function aggregateSeries(rdata, fields, maxPoints, nullableFields) {
   maxPoints = maxPoints || 288;
   if (!rdata || rdata.length <= maxPoints) return rdata;
 
@@ -114,8 +123,12 @@ function aggregateSeries(rdata, fields, maxPoints) {
           count++;
         }
       }
-      var avg = count > 0 ? (sum / count) : 0;
-      item[field] = (field === 'read_bytes' || field === 'write_bytes') ? avg : Number(avg.toFixed(2));
+      var avg = count > 0 ? (sum / count) : ((nullableFields && nullableFields[field]) ? null : 0);
+      if (avg === null) {
+        item[field] = null;
+      } else {
+        item[field] = (field === 'read_bytes' || field === 'write_bytes') ? avg : Number(avg.toFixed(2));
+      }
     }
     res.push(item);
   }
@@ -277,30 +290,87 @@ function bindInsideZoomSync(chartInst) {
   });
 }
 
-// 1. 计算资源 (CPU & 内存) - 单次请求渲染双折线
+// 1. 计算资源 (CPU & 内存 / 开启GPU检测时含GPU) - 单次请求渲染多折线
 function compute(b, e) {
   $.get('/system/get_cpu_io?start=' + b + '&end=' + e, function (res) {
     if (!document.getElementById('compute_view')) return;
     var rawData = res.data || [];
+    var gpuEnabled = isGpuMonitorEnabled();
+    var fields = gpuEnabled ? ['pro', 'mem', 'gpu'] : ['pro', 'mem'];
     // 智能均值降采样
-    var rdata = aggregateSeries(rawData, ['pro', 'mem']);
+    var rdata = aggregateSeries(rawData, fields, undefined, gpuEnabled ? { gpu: true } : null);
     var myChartCompute = echarts.init(document.getElementById('compute_view'));
     myChartCompute.group = 'monitorGroup';
 
     var xData = [];
     var cpuData = [];
     var memData = [];
+    var gpuData = [];
 
     for (var i = 0; i < rdata.length; i++) {
       xData.push(rdata[i].addtime);
       cpuData.push(rdata[i].pro);
       memData.push(rdata[i].mem);
+      if (gpuEnabled) {
+        var rawGpu = rdata[i].gpu;
+        var gpuVal = (rawGpu !== null && rawGpu !== undefined && rawGpu !== '') ? parseFloat(rawGpu) : NaN;
+        gpuData.push(!isNaN(gpuVal) ? gpuVal : null);
+      }
     }
 
     var cpuLabel = (window.lan && lan.control && lan.control.cpu) || t('control.cpu', 'CPU');
     var memLabel = (window.lan && lan.control && lan.control.mem) || t('control.mem', '内存');
+    var gpuLabel = (window.lan && lan.control && lan.control.gpu) || t('control.gpu', 'GPU');
     var percentLabel = (window.lan && lan.public && lan.public.pre) || (window.lan && lan.control && lan.control.pre) || t('public.pre') || t('control.pre', '百分比(%)');
     var timeLabel = (window.lan && lan.public && lan.public.time) || t('public.time', '时间');
+
+    var legendData = gpuEnabled ? [cpuLabel, memLabel, gpuLabel] : [cpuLabel, memLabel];
+    var seriesList = [
+      {
+        name: cpuLabel,
+        type: 'line',
+        smooth: false,
+        symbol: 'none',
+        sampling: 'lttb',
+        itemStyle: {
+          color: 'rgb(0, 153, 238)'
+        },
+        lineStyle: {
+          width: 1.8
+        },
+        data: cpuData
+      },
+      {
+        name: memLabel,
+        type: 'line',
+        smooth: false,
+        symbol: 'none',
+        sampling: 'lttb',
+        itemStyle: {
+          color: 'rgb(147, 38, 255)'
+        },
+        lineStyle: {
+          width: 1.8
+        },
+        data: memData
+      }
+    ];
+    if (gpuEnabled) {
+      seriesList.push({
+        name: gpuLabel,
+        type: 'line',
+        smooth: false,
+        symbol: 'none',
+        sampling: 'lttb',
+        itemStyle: {
+          color: 'rgb(32, 165, 58)'
+        },
+        lineStyle: {
+          width: 1.8
+        },
+        data: gpuData
+      });
+    }
 
     var option = {
       animationDurationUpdate: 0,
@@ -311,7 +381,7 @@ function compute(b, e) {
         bottom: 25
       },
       legend: {
-        data: [cpuLabel, memLabel],
+        data: legendData,
         top: 5,
         right: '4%'
       },
@@ -330,8 +400,9 @@ function compute(b, e) {
           if (!params || params.length === 0) return '';
           var tip = '<b>' + timeLabel + '：' + params[0].axisValue + '</b>';
           for (var i = 0; i < params.length; i++) {
-            var val = params[i].value !== undefined && params[i].value !== null ? params[i].value : '0';
-            tip += '<br />' + params[i].marker + ' ' + params[i].seriesName + ': <b>' + val + '%</b>';
+            var rawVal = params[i].value;
+            var valText = (rawVal !== undefined && rawVal !== null && rawVal !== '-' && !isNaN(rawVal)) ? (rawVal + '%') : '-';
+            tip += '<br />' + params[i].marker + ' ' + params[i].seriesName + ': <b>' + valText + '</b>';
           }
           return tip;
         }
@@ -371,36 +442,7 @@ function compute(b, e) {
         start: 0,
         end: 100
       }],
-      series: [
-        {
-          name: cpuLabel,
-          type: 'line',
-          smooth: false,
-          symbol: 'none',
-          sampling: 'lttb',
-          itemStyle: {
-            color: 'rgb(0, 153, 238)'
-          },
-          lineStyle: {
-            width: 1.8
-          },
-          data: cpuData
-        },
-        {
-          name: memLabel,
-          type: 'line',
-          smooth: false,
-          symbol: 'none',
-          sampling: 'lttb',
-          itemStyle: {
-            color: 'rgb(147, 38, 255)'
-          },
-          lineStyle: {
-            width: 1.8
-          },
-          data: memData
-        }
-      ]
+      series: seriesList
     };
 
     myChartCompute.setOption(option);

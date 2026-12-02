@@ -243,11 +243,15 @@
 					<div class="monitor-box">
 						<div class="monitor-title">
 							<div class="monitor-title-left">
+								{% if data and data.get('gpu_detect') == 'yes' %}
+								<h3 data-i18n="control.compute_resources_gpu">{{ t('control.compute_resources_gpu', '计算资源 (CPU & 内存 & GPU)') }}</h3>
+								{% else %}
 								<h3 data-i18n="control.compute_resources">{{ t('control.compute_resources', '计算资源 (CPU & 内存)') }}</h3>
+								{% endif %}
 							</div>
 							<span class="enlarge-btn glyphicon glyphicon-fullscreen" onclick="enlargeChart('compute_view')" data-i18n-attr="title" data-i18n="control.enlarge_chart" title="{{ t('control.enlarge_chart', '放大图表') }}"></span>
 						</div>
-						<div id="compute_view" class="monitor-chart"></div>
+						<div id="compute_view" class="monitor-chart" data-gpu-detect="{{ 'yes' if data and data.get('gpu_detect') == 'yes' else 'no' }}"></div>
 					</div>
 				</div>
 

@@ -88,11 +88,13 @@ def getDiskIoByDB(start, end):
     return data
 
 def getCpuIoByDB(start, end):
-    # 获取系统的CPU/IO统计信息
+    # 获取系统的CPU/内存/GPU统计信息
+    from .monitor import monitor
+    monitor.instance().ensureCpuIoGpuColumn()
     where_str = get_sampling_condition('cpuio', start, end)
     data = yf.M('cpuio').dbPos(yf.getPanelDataDir(),'system')\
         .where(where_str,(start, end))\
-        .field('pro,mem,addtime')\
+        .field('pro,mem,gpu,addtime')\
         .order('id asc').select()
     data = toUseAddtime(data)
     return data

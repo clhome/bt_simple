@@ -18,7 +18,7 @@ import psutil
 import threading
 
 
-from .main import getMemUsed
+from .main import getMemUsed, getGpuInfo
 
 import core.yf as yf
 import core.db as db
@@ -30,6 +30,7 @@ import core.db as db
 # 天数被写成天文数字（API 直传、旧版本残留）时历史清理用的 deltime 会溢出，
 # 库和图表接口都会无限增长。
 MONITOR_DAY_MAX = 3650
+_GPU_COL_ENSURED_DBS = set()
 
 
 # 监控系统数据入库
@@ -89,13 +90,84 @@ class monitor:
             yf.writeFile(sql_file_md5, content_md5)
 
         if os.path.exists(self._dbfile) and not is_reload:
+            self.ensureCpuIoGpuColumn()
             return True
+
+        db_key = os.path.abspath(os.path.join(yf.getPanelDataDir(), 'system.db'))
+        _GPU_COL_ENSURED_DBS.discard(db_key)
 
         sql = db.Sql().dbPos(yf.getPanelDataDir(),'system')
         csql_list = content.split(';')
         for index in range(len(csql_list)):
             sql.execute(csql_list[index], ())
+        self.ensureCpuIoGpuColumn()
         return True
+
+    def ensureCpuIoGpuColumn(self):
+        """确保既有 system.db 的 cpuio 表包含 gpu 列（老库平滑自愈）。"""
+        db_dir = yf.getPanelDataDir()
+        db_key = os.path.abspath(os.path.join(db_dir, 'system.db'))
+        if db_key in _GPU_COL_ENSURED_DBS:
+            return True
+        if not os.path.exists(db_key):
+            return False
+
+        sql = db.Sql().dbPos(db_dir, 'system')
+        res = sql.query("PRAGMA table_info(cpuio)")
+        if isinstance(res, str) and res.startswith('error: '):
+            yf.writeFileLog('check cpuio table_info error: ' + res)
+            return False
+        try:
+            rows = res.fetchall()
+        except Exception as ex:
+            yf.writeFileLog('fetch cpuio table_info error: ' + str(ex))
+            return False
+
+        if not rows:
+            return False
+
+        cols = {row[1] for row in rows if len(row) > 1}
+        if 'gpu' not in cols:
+            alter_ret = sql.execute("ALTER TABLE cpuio ADD COLUMN gpu TEXT", ())
+            if isinstance(alter_ret, str) and alter_ret.startswith('error: '):
+                yf.writeFileLog('add cpuio gpu column error: ' + alter_ret)
+                return False
+
+        _GPU_COL_ENSURED_DBS.add(db_key)
+        return True
+
+    def isGpuDetectEnabled(self):
+        """直查 option 表判断英伟达 GPU 检测是否开启，避免跨进程缓存滞后。"""
+        try:
+            val = yf.M('option').where('name=? and type=?', ('gpu_detect', 'common')).getField('value')
+            return val == 'yes'
+        except Exception:
+            return False
+
+    def getGpuUsed(self):
+        """开启 GPU 检测时采集当前显卡平均使用率(%)，未开启或不可用返回 None。"""
+        if not self.isGpuDetectEnabled():
+            return None
+        try:
+            res = getGpuInfo()
+        except Exception as ex:
+            yf.writeFileLog('monitor getGpuInfo error: ' + str(ex))
+            return None
+        if not res or not res.get('status') or not res.get('data'):
+            return None
+
+        vals = []
+        for item in res['data']:
+            try:
+                util = float(item.get('gpu_util'))
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(util) and util >= 0:
+                vals.append(min(util, 100.0))
+
+        if not vals:
+            return None
+        return round(sum(vals) / len(vals), 2)
 
     def getMonitorDay(self):
         monitor_day = yf.M('option').field('name').where('name=?',('monitor_day',)).getField('value')
@@ -197,14 +269,15 @@ class monitor:
 
         netio = self.getNetIoInfo()
         diskio = self.getDiskInfo()
+        gpu_used = self.getGpuUsed()
 
         addtime = int(time.time())
         deltime = addtime - (monitor_day * 86400)
 
-        # CPU/内存数据入库
-        cpu_mem_data = (info['used'], info['mem'], addtime)
+        # CPU/内存/GPU数据入库
+        cpu_mem_data = (info['used'], info['mem'], gpu_used, addtime)
         cmd_objm = yf.M('cpuio').dbPos(yf.getPanelDataDir(),'system')
-        cmd_objm.add('pro,mem,addtime', cpu_mem_data)
+        cmd_objm.add('pro,mem,gpu,addtime', cpu_mem_data)
 
         # 网络数据入库
         netio_data = (netio['up'] / 5, netio['down'] / 5, netio['upTotal'], netio['downTotal'], netio['downPackets'], netio['upPackets'], addtime)
