@@ -241,6 +241,109 @@
     font-size: 12px;
     color: #94a3b8;
 }
+
+/* 系统日志配置卡片（首页底部） */
+.journald-card {
+    margin-top: 12px;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    overflow: hidden;
+}
+.journald-card-header {
+    background: #f8fafc;
+    padding: 8px 14px;
+    border-bottom: 1px solid #e2e8f0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.journald-card-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: #1e293b;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.journald-card-body {
+    padding: 12px 14px;
+}
+.journald-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 14px;
+}
+.journald-field {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+    padding: 10px 12px;
+}
+.journald-field-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 6px;
+    font-size: 12px;
+}
+.journald-field-head label {
+    margin: 0;
+    font-weight: 600;
+    color: #334155;
+}
+.journald-field-head code {
+    font-size: 11px;
+    color: #475569;
+    background: #e2e8f0;
+    padding: 1px 6px;
+    border-radius: 4px;
+}
+.journald-presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 6px;
+}
+.journald-preset-btn {
+    font-size: 11px;
+    padding: 1px 7px;
+    border-radius: 4px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #475569;
+    cursor: pointer;
+    line-height: 1.5;
+    transition: all 0.15s;
+}
+.journald-preset-btn:hover {
+    border-color: #20a53a;
+    color: #20a53a;
+    background: #f0fdf4;
+}
+.journald-effective-row {
+    margin-top: 7px;
+    font-size: 12px;
+    color: #64748b;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+.journald-footer {
+    margin-top: 10px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+.journald-footer-tip {
+    font-size: 12px;
+    color: #64748b;
+}
 </style>
 
 <div class="bt-form">
@@ -343,9 +446,11 @@ function renderOverviewTab() {
         </div>\
     </div>\
     <div id="overview-loading" style="text-align:center; padding:50px 0; color:#64748b;"><i class="fa fa-spinner fa-spin fa-2x"></i><p style="margin-top:10px;">' + pt('正在深度体检全盘日志与缓存占用...') + '</p></div>\
-    <div id="overview-content" style="display:none;"></div>';
+    <div id="overview-content" style="display:none;"></div>\
+    <div id="journald-config-panel"></div>';
 
     $('#clean-content-body').html(html);
+    loadJournaldConfig();
 
     cleanApi('get_scan_overview', {}, function(res) {
         $('#overview-loading').hide();
@@ -435,6 +540,158 @@ function renderOverviewTab() {
         </div>';
 
         $('#overview-content').html(viewHtml);
+    });
+}
+
+function loadJournaldConfig() {
+    $('#journald-config-panel').html(
+        '<div class="journald-card">\
+            <div class="journald-card-header">\
+                <div class="journald-card-title"><i class="glyphicon glyphicon-wrench" style="color:#20a53a;"></i> ' + pt('系统日志配置') + ' <span class="clean-badge clean-badge-gray">systemd-journald</span></div>\
+            </div>\
+            <div class="journald-card-body" style="color:#64748b; font-size:12px;"><i class="fa fa-spinner fa-spin"></i> ' + pt('正在读取系统日志配置...') + '</div>\
+        </div>'
+    );
+    cleanApi('get_journald_config', {}, function(res) {
+        if (!res.status || !res.data) {
+            $('#journald-config-panel').html(
+                '<div class="journald-card">\
+                    <div class="journald-card-header">\
+                        <div class="journald-card-title"><i class="glyphicon glyphicon-wrench" style="color:#20a53a;"></i> ' + pt('系统日志配置') + '</div>\
+                        <button class="btn btn-default btn-xs" onclick="loadJournaldConfig()"><i class="glyphicon glyphicon-refresh"></i> ' + pt('刷新') + '</button>\
+                    </div>\
+                    <div class="journald-card-body"><div class="alert alert-danger" style="margin:0; padding:8px 12px; font-size:12px;">' + cleanEsc(res.msg || pt('获取系统日志配置失败')) + '</div></div>\
+                </div>'
+            );
+            return;
+        }
+        renderJournaldConfigCard(res.data);
+    });
+}
+
+function renderJournaldConfigCard(d) {
+    var statusBadge = '';
+    if (d.supported) {
+        var isActive = d.service_active === 'active';
+        statusBadge = isActive
+            ? '<span class="clean-badge clean-badge-green">' + pt('运行中') + '</span>'
+            : '<span class="clean-badge clean-badge-gray">' + cleanEsc(d.service_active || pt('未运行')) + '</span>';
+    }
+    var usageHtml = d.disk_usage
+        ? '<span style="font-size:12px; color:#64748b; margin-right:8px;">' + pt('当前占用') + ': <strong style="color:#334155;">' + cleanEsc(d.disk_usage) + '</strong></span>'
+        : '';
+
+    var bodyHtml = '';
+    if (!d.supported) {
+        bodyHtml = '<div style="background:#f8fafc; border:1px dashed #cbd5e1; border-radius:6px; padding:10px 12px; font-size:12px; color:#64748b;">\
+            <i class="glyphicon glyphicon-info-sign" style="margin-right:6px; color:#94a3b8;"></i>' + cleanEsc(pt(d.reason || '当前操作系统不支持 systemd-journald 日志服务')) + '\
+        </div>';
+    } else {
+        var maxInfo = d.system_max_use || {};
+        var retInfo = d.max_retention_sec || {};
+
+        var maxEffText = cleanEsc(maxInfo.effective || maxInfo.default_value || '');
+        var maxBadge = maxInfo.is_default
+            ? '<span class="clean-badge clean-badge-blue">' + pt('系统默认') + '</span>'
+            : '<span class="clean-badge clean-badge-green">' + pt('已生效') + '</span>';
+
+        var retEffText = retInfo.is_default
+            ? ('0 (' + pt('不限制') + ')')
+            : cleanEsc(retInfo.effective || '');
+        var retBadge = retInfo.is_default
+            ? '<span class="clean-badge clean-badge-blue">' + pt('系统默认') + '</span>'
+            : '<span class="clean-badge clean-badge-green">' + pt('已生效') + '</span>';
+
+        bodyHtml = '\
+        <div class="journald-grid">\
+            <div class="journald-field">\
+                <div class="journald-field-head">\
+                    <label for="journald-max-use">' + pt('日志最大磁盘占用') + '</label>\
+                    <code>SystemMaxUse</code>\
+                </div>\
+                <input type="text" id="journald-max-use" class="form-control input-sm" value="' + cleanEsc(maxInfo.configured || '') + '" placeholder="' + cleanEsc(pt('留空使用系统默认，如 500M、1G')) + '">\
+                <div class="journald-presets">\
+                    <button type="button" class="journald-preset-btn" onclick="setJournaldPreset(\'journald-max-use\', \'100M\')">100M</button>\
+                    <button type="button" class="journald-preset-btn" onclick="setJournaldPreset(\'journald-max-use\', \'500M\')">500M</button>\
+                    <button type="button" class="journald-preset-btn" onclick="setJournaldPreset(\'journald-max-use\', \'1G\')">1G</button>\
+                    <button type="button" class="journald-preset-btn" onclick="setJournaldPreset(\'journald-max-use\', \'2G\')">2G</button>\
+                    <button type="button" class="journald-preset-btn" onclick="setJournaldPreset(\'journald-max-use\', \'\')">' + pt('恢复默认') + '</button>\
+                </div>\
+                <div class="journald-effective-row">\
+                    <span>' + pt('当前生效') + ':</span>\
+                    <strong style="color:#0f172a;">' + maxEffText + '</strong>\
+                    ' + maxBadge + '\
+                </div>\
+            </div>\
+            <div class="journald-field">\
+                <div class="journald-field-head">\
+                    <label for="journald-max-retention">' + pt('日志最长保留时间') + '</label>\
+                    <code>MaxRetentionSec</code>\
+                </div>\
+                <input type="text" id="journald-max-retention" class="form-control input-sm" value="' + cleanEsc(retInfo.configured || '') + '" placeholder="' + cleanEsc(pt('留空使用系统默认，如 7day、30day')) + '">\
+                <div class="journald-presets">\
+                    <button type="button" class="journald-preset-btn" onclick="setJournaldPreset(\'journald-max-retention\', \'7day\')">7day</button>\
+                    <button type="button" class="journald-preset-btn" onclick="setJournaldPreset(\'journald-max-retention\', \'15day\')">15day</button>\
+                    <button type="button" class="journald-preset-btn" onclick="setJournaldPreset(\'journald-max-retention\', \'30day\')">30day</button>\
+                    <button type="button" class="journald-preset-btn" onclick="setJournaldPreset(\'journald-max-retention\', \'1month\')">1month</button>\
+                    <button type="button" class="journald-preset-btn" onclick="setJournaldPreset(\'journald-max-retention\', \'\')">' + pt('恢复默认') + '</button>\
+                </div>\
+                <div class="journald-effective-row">\
+                    <span>' + pt('当前生效') + ':</span>\
+                    <strong style="color:#0f172a;">' + retEffText + '</strong>\
+                    ' + retBadge + '\
+                </div>\
+            </div>\
+        </div>\
+        <div class="journald-footer">\
+            <div class="journald-footer-tip">\
+                <i class="glyphicon glyphicon-file" style="margin-right:4px;"></i><code>' + cleanEsc(d.config_path || '/etc/systemd/journald.conf') + '</code>\
+                <span style="margin-left:8px;">' + pt('保存后将自动重启 systemd-journald 使配置正式生效') + '</span>\
+            </div>\
+            <div>\
+                <button type="button" class="btn btn-sm clean-btn-primary" style="padding:5px 16px !important;" onclick="saveJournaldConfig()"><i class="glyphicon glyphicon-floppy-disk" style="margin-right:5px;"></i> ' + pt('保存并重启生效') + '</button>\
+            </div>\
+        </div>';
+    }
+
+    var cardHtml = '\
+    <div class="journald-card">\
+        <div class="journald-card-header">\
+            <div class="journald-card-title">\
+                <i class="glyphicon glyphicon-wrench" style="color:#20a53a;"></i>\
+                <span>' + pt('系统日志配置') + '</span>\
+                <span class="clean-badge clean-badge-gray">systemd-journald</span>\
+                ' + statusBadge + '\
+            </div>\
+            <div style="display:flex; align-items:center;">\
+                ' + usageHtml + '\
+                <button type="button" class="btn btn-default btn-xs" onclick="loadJournaldConfig()"><i class="glyphicon glyphicon-refresh"></i> ' + pt('刷新') + '</button>\
+            </div>\
+        </div>\
+        <div class="journald-card-body">' + bodyHtml + '</div>\
+    </div>';
+
+    $('#journald-config-panel').html(cardHtml);
+}
+
+function setJournaldPreset(inputId, val) {
+    $('#' + inputId).val(val).focus();
+}
+
+function saveJournaldConfig() {
+    var maxUse = $.trim($('#journald-max-use').val());
+    var maxRet = $.trim($('#journald-max-retention').val());
+    var loadT = layer.msg(pt('正在保存配置并重启 systemd-journald...'), { icon: 16, time: 0, shade: 0.3 });
+
+    cleanApi('save_journald_config', {
+        system_max_use: maxUse,
+        max_retention_sec: maxRet
+    }, function(res) {
+        layer.close(loadT);
+        layer.msg(res.msg || (res.status ? pt('操作完成') : pt('保存失败')), { icon: res.status ? 1 : 2 });
+        if (res.status && res.data) {
+            renderJournaldConfigCard(res.data);
+        }
     });
 }
 

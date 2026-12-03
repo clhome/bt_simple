@@ -27,6 +27,7 @@ _PANEL_TMP, _SERVER_TMP = isolate('clean_plugin_v2')
 import clean_security
 import clean_scanner
 import clean_executor
+import clean_journald
 
 
 def test_security_sandbox():
@@ -295,6 +296,139 @@ def test_empty_categories_means_nothing():
         shutil.rmtree(fixture_dir, ignore_errors=True)
 
 
+def test_journald_config():
+    """测试跨系统 systemd-journald 配置解析、校验、修改与重启回显"""
+    print("[7] 测试 systemd-journald 系统日志配置读取、修改与多系统适配...")
+    import index
+
+    # 1. 参数校验与规范化
+    ok, val, _ = clean_journald.normalize_system_max_use('500MB')
+    assert ok and val == '500M', f"500MB 规范化失败: {ok}, {val}"
+    ok, val, _ = clean_journald.normalize_system_max_use('1gb')
+    assert ok and val == '1G', f"1gb 规范化失败: {ok}, {val}"
+    ok, val, _ = clean_journald.normalize_system_max_use('0')
+    assert ok and val == '', f"0 应归为系统默认: {ok}, {val}"
+    ok, _, _ = clean_journald.normalize_system_max_use('500M; rm -rf /')
+    assert not ok, "未能拦截危险 SystemMaxUse 注入"
+
+    ok, val, _ = clean_journald.normalize_max_retention_sec('30DAY')
+    assert ok and val == '30day', f"30DAY 规范化失败: {ok}, {val}"
+    ok, val, _ = clean_journald.normalize_max_retention_sec('1month')
+    assert ok and val == '1month'
+    ok, _, _ = clean_journald.normalize_max_retention_sec('7day && id')
+    assert not ok, "未能拦截危险 MaxRetentionSec 注入"
+
+    # 2. 注释状态默认解析 + 多发行版 drop-in 优先级解析
+    tmp_dir = tempfile.mkdtemp(prefix='yf_journald_test_')
+    try:
+        vendor_conf = os.path.join(tmp_dir, 'vendor_journald.conf')
+        etc_conf = os.path.join(tmp_dir, 'journald.conf')
+        dropin_dir = os.path.join(tmp_dir, 'journald.conf.d')
+        os.makedirs(dropin_dir, exist_ok=True)
+
+        with open(vendor_conf, 'w', encoding='utf-8', newline='\n') as f:
+            f.write("[Journal]\n#SystemMaxUse=\n#MaxRetentionSec=\n")
+        with open(etc_conf, 'w', encoding='utf-8', newline='\n') as f:
+            f.write("[Journal]\n#Storage=auto\n#SystemMaxUse=\n#MaxRetentionSec=\n")
+
+        specs = (
+            ('file', vendor_conf),
+            ('file', etc_conf),
+            ('dir', dropin_dir),
+        )
+        mock_env = {
+            '_mock': True,
+            'supported': True,
+            'reason': '',
+            'os_name': 'linux',
+            'systemctl_bin': 'systemctl',
+            'journalctl_bin': '',
+            'service_active': 'active',
+        }
+
+        # 默认注释状态下，应回显系统默认值且 is_default=True
+        cfg_default = clean_journald.get_journald_config(
+            env=mock_env, search_specs=specs, use_systemd_analyze=False
+        )
+        assert cfg_default['supported'] is True
+        assert cfg_default['system_max_use']['is_default'] is True
+        assert cfg_default['system_max_use']['effective'] != ''
+        assert cfg_default['max_retention_sec']['is_default'] is True
+        assert cfg_default['max_retention_sec']['effective'] == '0'
+
+        # 3. 模拟修改并重启回显（mock _run_cmd）
+        orig_run_cmd = clean_journald._run_cmd
+        restart_calls = []
+
+        def fake_run_cmd(args, timeout=15):
+            restart_calls.append(args)
+            return 0, '', ''
+
+        clean_journald._run_cmd = fake_run_cmd
+        try:
+            ok, msg, saved = clean_journald.save_journald_config(
+                '500MB', '15day',
+                env=mock_env,
+                main_conf_path=etc_conf,
+                dropin_dir=dropin_dir,
+                search_specs=specs,
+                use_systemd_analyze=False,
+            )
+            assert ok, f"保存失败: {msg}"
+            assert any('restart' in c and 'systemd-journald' in c for c in restart_calls)
+            assert saved['system_max_use']['is_default'] is False
+            assert saved['system_max_use']['effective'] == '500M'
+            assert saved['max_retention_sec']['is_default'] is False
+            assert saved['max_retention_sec']['effective'] == '15day'
+
+            # 恢复默认（留空）应注释回默认状态并回显系统默认值
+            ok, msg, reset_data = clean_journald.save_journald_config(
+                '', '',
+                env=mock_env,
+                main_conf_path=etc_conf,
+                dropin_dir=dropin_dir,
+                search_specs=specs,
+                use_systemd_analyze=False,
+            )
+            assert ok, f"恢复默认失败: {msg}"
+            assert reset_data['system_max_use']['is_default'] is True
+            assert reset_data['max_retention_sec']['is_default'] is True
+            with open(etc_conf, 'r', encoding='utf-8') as f:
+                raw_text = f.read()
+            assert '#SystemMaxUse=' in raw_text
+            assert '#MaxRetentionSec=' in raw_text
+
+            # 4. 存在第三方 drop-in 覆盖时，自动写入 99-yufeng-clean.conf 保证生效
+            cloud_dropin = os.path.join(dropin_dir, '50-cloud.conf')
+            with open(cloud_dropin, 'w', encoding='utf-8', newline='\n') as f:
+                f.write("[Journal]\nSystemMaxUse=2G\n")
+
+            ok, msg, dropin_saved = clean_journald.save_journald_config(
+                '800M', '7day',
+                env=mock_env,
+                main_conf_path=etc_conf,
+                dropin_dir=dropin_dir,
+                search_specs=specs,
+                use_systemd_analyze=False,
+            )
+            assert ok, f"drop-in 场景保存失败: {msg}"
+            assert os.path.isfile(os.path.join(dropin_dir, clean_journald.MANAGED_DROPIN_NAME))
+            assert dropin_saved['system_max_use']['effective'] == '800M'
+            assert dropin_saved['max_retention_sec']['effective'] == '7day'
+        finally:
+            clean_journald._run_cmd = orig_run_cmd
+
+        # 5. 验证 index.py 路由可正常调用（Windows/非systemd 下优雅降级）
+        api_res = json.loads(index.get_journald_config())
+        assert api_res['status'] is True
+        assert 'supported' in api_res['data']
+        assert 'system_max_use' in api_res['data']
+        assert 'max_retention_sec' in api_res['data']
+        print("  [PASS] systemd-journald 参数校验、多发行版 drop-in 覆盖、重启回显及降级均通过")
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 if __name__ == '__main__':
     print("================ 开始运行 clean 插件 v2.0 测试套件 ================")
     test_security_sandbox()
@@ -303,4 +437,5 @@ if __name__ == '__main__':
     test_i18n_json()
     test_executor_history()
     test_empty_categories_means_nothing()
+    test_journald_config()
     print("================ clean 插件 v2.0 全部测试通过！ ================")

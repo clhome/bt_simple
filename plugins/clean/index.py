@@ -23,6 +23,7 @@ _log = logging.getLogger('yf.clean')
 import clean_security
 import clean_scanner
 import clean_executor
+import clean_journald
 import tool_task
 
 
@@ -304,6 +305,27 @@ def clear_run_log():
         return yf.returnJson(False, f"清空日志异常: {str(e)}")
 
 
+def get_journald_config():
+    """获取当前系统日志（systemd-journald）配置与正式生效状态"""
+    try:
+        data = clean_journald.get_journald_config()
+        return yf.returnJson(True, "获取系统日志配置成功", data)
+    except Exception as e:
+        return yf.returnJson(False, f"获取系统日志配置异常: {str(e)}")
+
+
+def save_journald_config():
+    """保存系统日志（systemd-journald）配置并重启服务使其生效"""
+    args = getArgs()
+    try:
+        system_max_use = args.get('system_max_use', '')
+        max_retention_sec = args.get('max_retention_sec', '')
+        ok, msg, data = clean_journald.save_journald_config(system_max_use, max_retention_sec)
+        return yf.returnJson(ok, msg, data)
+    except Exception as e:
+        return yf.returnJson(False, f"保存系统日志配置异常: {str(e)}")
+
+
 # ==================== CLI 与后台任务触发 ====================
 
 def cleanLog():
@@ -384,5 +406,9 @@ if __name__ == "__main__":
         print(get_run_log())
     elif func == 'clear_run_log':
         print(clear_run_log())
+    elif func == 'get_journald_config':
+        print(get_journald_config())
+    elif func == 'save_journald_config':
+        print(save_journald_config())
     else:
         print(yf.returnJson(False, f"未知接口: {func}"))
