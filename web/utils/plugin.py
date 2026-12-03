@@ -1129,7 +1129,7 @@ class plugin(object):
         return target
 
     def addIndex(self, name, version):
-        # 安全：display_index 是持久化的首页软件清单，非法名/版本会被永久写入并挤占 12 个展示位
+        # 安全：display_index 是持久化的首页软件清单，非法名/版本会被永久写入并挤占 18 个展示位
         name = str(name or '').strip()
         version = str(version or '').strip()
         if not _valid_plugin_name(name) or (version and not _valid_plugin_version(version)):
@@ -1140,7 +1140,7 @@ class plugin(object):
 
         if vname in indexList:
             return yf.returnData(False, 'plugin.py_msg_72dee7')
-        if len(indexList) > 12:
+        if len(indexList) >= 18:
             return yf.returnData(False, 'plugin.py_msg_78cf3e')
 
         indexList.append(vname)

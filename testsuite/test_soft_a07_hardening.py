@@ -485,6 +485,28 @@ class SoftIndexListTest(unittest.TestCase):
         saved = thisdb.getOptionByJson('display_index', default=[])
         self.assertEqual(saved, ['okplug-1.0'])
 
+    def test_22_add_index_max_18_limit(self):
+        for i in range(1, 19):
+            rdata = self.inst.addIndex(f'plug{i}', '1.0')
+            self.assertIs(rdata['status'], True, f'第 {i} 个添加应成功: {rdata}')
+        saved = thisdb.getOptionByJson('display_index', default=[])
+        self.assertEqual(len(saved), 18)
+
+        rdata_19 = self.inst.addIndex('plug19', '1.0')
+        self.assertIs(rdata_19['status'], False, f'第 19 个应被上限拦截: {rdata_19}')
+        self.assertTrue(
+            '18' in str(rdata_19.get('msg', '')) or rdata_19.get('msg') == 'plugin.py_msg_78cf3e',
+            rdata_19,
+        )
+        saved_after = thisdb.getOptionByJson('display_index', default=[])
+        self.assertEqual(len(saved_after), 18)
+
+        rem = self.inst.removeIndex('plug18', '1.0')
+        self.assertIs(rem['status'], True, rem)
+        rdata_readd = self.inst.addIndex('plug19', '1.0')
+        self.assertIs(rdata_readd['status'], True, rdata_readd)
+        self.assertEqual(len(thisdb.getOptionByJson('display_index', default=[])), 18)
+
 
 if __name__ == '__main__':
     unittest.main()

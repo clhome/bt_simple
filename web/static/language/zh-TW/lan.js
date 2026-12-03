@@ -5115,7 +5115,7 @@ var lan = {
 	"plugin": {
 			"series_resolve_fail":"無法把系列 {1} 解析成目前最新補丁版（可選系列：{2}），請檢查網路後重試",
 			"please_do_not_add": "請不要重復新增!",
-			"the_homepage_can_maximum": "首頁最多隻能顯示12個軟體!",
+			"the_homepage_can_maximum": "首頁最多隻能顯示18個軟體!",
 			"deleted_successfully": "刪除成功!!",
 			"plugin_name_missing": "缺少外掛程式名稱!",
 			"version_information_is_missing": "缺少版本信息!",
@@ -5131,7 +5131,7 @@ var lan = {
 			"installation_failed": "安裝失敗!",
 			"the_cache_has_been": "緩存已清除",
 			"py_msg_72dee7": "請不要重復新增!",
-			"py_msg_78cf3e": "首頁最多隻能顯示12個軟體!",
+			"py_msg_78cf3e": "首頁最多隻能顯示18個軟體!",
 			"py_msg_fc8c87": "刪除成功!!",
 			"py_msg_5e6038": "缺少外掛程式名稱!",
 			"os_family_install": "目前系統不支援該 PHP 安裝管道，請改用與系統相符的管道（APT / YUM / 編譯版）",

@@ -5115,7 +5115,7 @@ var lan = {
 	"plugin": {
 			"series_resolve_fail":"Impossibile risolvere la serie {1} nell’ultima patch (disponibili: {2}). Controlla la rete e riprova.",
 			"please_do_not_add": "Per favore non aggiungere duplicati!",
-			"the_homepage_can_maximum": "La home page può visualizzare solo fino a 12 software!",
+			"the_homepage_can_maximum": "La home page può visualizzare solo fino a 18 software!",
 			"deleted_successfully": "Eliminato con successo!!",
 			"plugin_name_missing": "Nome del plugin mancante!",
 			"version_information_is_missing": "Informazioni sulla versione mancanti!",
@@ -5131,7 +5131,7 @@ var lan = {
 			"installation_failed": "Installazione non riuscita!",
 			"the_cache_has_been": "cache cancellata",
 			"py_msg_72dee7": "Si prega di non ripetere \"Aggiungi\"!",
-			"py_msg_78cf3e": "La dashboard può visualizzare al massimo 12 applicazioni!",
+			"py_msg_78cf3e": "La dashboard può visualizzare al massimo 18 applicazioni!",
 			"py_msg_fc8c87": "Eliminato con successo!!",
 			"py_msg_5e6038": "Manca il plug-in Nome!",
 			"os_family_install": "Questo canale di installazione PHP non e supportato dal sistema attuale; usa un canale adatto (APT / YUM / compilato)",
