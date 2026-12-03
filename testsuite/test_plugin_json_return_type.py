@@ -117,7 +117,17 @@ def scan_source(src, rel):
     def is_json_call(node):
         """这个调用是否会给出 JSON 字符串（直调出口，或调用了内部 JSON 函数）。"""
         name = _callee(node)
-        return name in JSON_CALLS or name in json_funcs
+        if name in JSON_CALLS:
+            return True
+        if name in json_funcs:
+            # 外部模块同名函数（如 mod.func()）不与本文件内部 JSON 函数混淆；
+            # 仅直调（func()）或类内调用（self.func() / cls.func()）视作命中。
+            if isinstance(node.func, ast.Attribute) and not (
+                isinstance(node.func.value, ast.Name) and node.func.value.id in ('self', 'cls')
+            ):
+                return False
+            return True
+        return False
 
     # 直接链式：f(...).get() / f(...)[k]
     for node in ast.walk(tree):
