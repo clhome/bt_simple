@@ -37,6 +37,7 @@ import argparse
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -208,14 +209,36 @@ def discover_modules():
 
 def run_cmd(cmd, timeout, scope=''):
     t0 = time.time()
+    popen_kwargs = {
+        'cwd': ROOT,
+        'stdout': subprocess.PIPE,
+        'stderr': subprocess.PIPE,
+        'env': child_env(scope or ' '.join(cmd)),
+    }
+    if os.name == 'posix':
+        # 独立进程组：既防止子测试异常发 killpg 连坐门禁主进程（exit 137），
+        # 又保证超时时能整组回收孙子进程，避免孤儿进程累积打爆 CI 内存。
+        popen_kwargs['start_new_session'] = True
     try:
-        p = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=timeout,
-                           env=child_env(scope or ' '.join(cmd)))
-        return p.returncode, (p.stdout + b'\n' + p.stderr).decode('utf-8', 'replace'), time.time() - t0
-    except subprocess.TimeoutExpired:
-        return 124, f'超时 >{timeout}s', time.time() - t0
+        p = subprocess.Popen(cmd, **popen_kwargs)
     except OSError as e:
         return 125, f'无法启动：{e}', time.time() - t0
+    try:
+        out, err = p.communicate(timeout=timeout)
+        return p.returncode, (out + b'\n' + err).decode('utf-8', 'replace'), time.time() - t0
+    except subprocess.TimeoutExpired:
+        if os.name == 'posix':
+            try:
+                os.killpg(os.getpgid(p.pid), signal.SIGKILL)
+            except OSError:
+                p.kill()
+        else:
+            p.kill()
+        try:
+            p.communicate(timeout=5)
+        except (subprocess.TimeoutExpired, OSError):
+            pass
+        return 124, f'超时 >{timeout}s', time.time() - t0
 
 
 def run_static(name, cmd):
@@ -311,8 +334,12 @@ def main():
     ap.add_argument('--static', action='store_true', help='只跑静态门禁（秒级）')
     ap.add_argument('-k', '--filter', help='只跑名字包含该子串的用例')
     ap.add_argument('--list', action='store_true', help='列出用例与隔离原因')
-    ap.add_argument('--jobs', type=int, default=min(8, (os.cpu_count() or 4)),
-                    help='并行度（默认 min(8, CPU)）')
+    # GitHub Actions 等 CI 托管 runner 内存有限，默认并发 8 易在 250+ 模块并发导入时
+    # 触发 Linux OOM Killer（Killed / exit code 137）；CI 下默认收窄到 2，本地保持 8。
+    is_ci = str(os.environ.get('CI', '')).strip().lower() in ('1', 'true', 'yes')
+    default_jobs = min(2, (os.cpu_count() or 2)) if is_ci else min(8, (os.cpu_count() or 4))
+    ap.add_argument('--jobs', type=int, default=default_jobs,
+                    help='并行度（本地默认 min(8, CPU)，CI 默认 min(2, CPU)）')
     ap.add_argument('-v', '--verbose', action='store_true', help='失败时打印完整输出')
     args = ap.parse_args()
 
@@ -343,8 +370,11 @@ def main():
     if not args.static:
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
             for r in pool.map(lambda m: run_module(m), modules):
-                results.append(r)
                 print(format_line(r, quarantine), flush=True)
+                # 已通过模块的完整 -v 日志不再需要，及时释放以降低主进程常驻内存
+                if r['ok']:
+                    r['text'] = ''
+                results.append(r)
     else:
         print('（--static：只跑静态门禁）')
 
