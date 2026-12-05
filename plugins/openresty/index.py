@@ -440,8 +440,8 @@ def _stopOrphanOpenresty(pids, ports=(80, 443)):
 
     _send_sig(all_pids, signal.SIGTERM)
 
-    # 最多等待 2 秒让进程优雅释放端口
-    for _ in range(10):
+    # 最多等待 5 秒让旧进程优雅排空连接并释放 80/443 端口（避免新进程撞上正在退出的旧进程）
+    for _ in range(25):
         time.sleep(0.2)
         kind, _detail, remain = _findPortConflicts(ports)
         if kind != 'nginx' or not remain:
@@ -737,12 +737,14 @@ def initDreplace():
         need_write_unit = not os.path.exists(systemService)
         if not need_write_unit:
             existing_unit = yf.readFile(systemService) or ''
-            # 旧版 unit 存在 KillMode=process 或缺少 PIDFile / StartLimitBurst 时自动平滑升级，
-            # 防止绑定端口失败触发 2.5s 永动机重启写爆磁盘；已加固则零写入、零 daemon-reload。
+            # 旧版 unit 存在 KillMode=process、缺少 PIDFile / StartLimitBurst，
+            # 或使用异步 `openresty -s quit`（会在旧进程未退出时就放行 ExecStart 触发 98 端口冲突）时自动升级；
+            # 已加固则零写入、零 daemon-reload。
             if (
                 'KillMode=process' in existing_unit
                 or 'PIDFile=' not in existing_unit
                 or 'StartLimitBurst=' not in existing_unit
+                or 'openresty -s quit' in existing_unit
             ):
                 need_write_unit = True
         if need_write_unit:
@@ -824,6 +826,10 @@ def restyOp(method):
             return 'ok'
         return data[1]
 
+    if method in ('start', 'restart'):
+        # 清除可能残留的 StartLimitBurst 熔断失败状态，确保手动启动/重启不被历史计数锁死
+        yf.execShell('systemctl reset-failed openresty')
+
     data = yf.execShell('systemctl ' + method + ' openresty')
     if data[1] == '':
         # systemctl 退出码 0 不等于「nginx 真起来了」（unit 先返回、worker 再因
@@ -850,6 +856,12 @@ def op_submit_systemctl_restart():
         yf.execShell('service openresty restart')
         return True
 
+    # 若 systemd 当前未托管但 80/443 仍有脱管/正在退出的 nginx 进程，先等待其释放端口再重启
+    kind, _detail, nginx_pids = _findPortConflicts((80, 443))
+    if kind == 'nginx' and nginx_pids and not _isSystemdActive():
+        _stopOrphanOpenresty(nginx_pids, (80, 443))
+
+    yf.execShell('systemctl reset-failed openresty')
     yf.execShell('systemctl restart openresty')
     return True
 
@@ -887,9 +899,13 @@ def start():
 
 def stop():
     r = restyOp('stop')
+    # 仅在进程确认已退出时清理残留 pid 文件，避免抢在优雅退出中的旧 master 之前删除导致 unlink 报错
     pid_file = getPidFile()
-    if pid_file and os.path.exists(pid_file):
-        os.remove(pid_file)
+    if pid_file and os.path.exists(pid_file) and status() == 'stop':
+        try:
+            os.remove(pid_file)
+        except OSError as _e:
+            _log.debug('[openresty] 清理残留 pid 文件异常已忽略: %s', _e)
     return r
 
 

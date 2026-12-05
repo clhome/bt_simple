@@ -62,13 +62,14 @@ class TestOpenRestyServiceTemplateAndUpgrade(unittest.TestCase):
     def test_01_service_tpl_has_hardened_directives(self):
         tpl = _read_text(SERVICE_TPL)
         self.assertIn('StartLimitIntervalSec=60', tpl)
-        self.assertIn('StartLimitBurst=3', tpl)
+        self.assertIn('StartLimitBurst=5', tpl)
         self.assertIn('PIDFile={$SERVER_PATH}/openresty/nginx/logs/nginx.pid', tpl)
         self.assertIn('ExecStartPre={$SERVER_PATH}/openresty/bin/openresty -t -c', tpl)
-        self.assertIn('ExecStop={$SERVER_PATH}/openresty/bin/openresty -s quit', tpl)
+        self.assertIn('ExecStop=/bin/kill -s QUIT $MAINPID', tpl)
         self.assertIn('KillMode=mixed', tpl)
         self.assertIn('RestartSec=5s', tpl)
         self.assertNotIn('KillMode=process', tpl)
+        self.assertNotIn('openresty -s quit', tpl)
 
     def test_02_initDreplace_upgrades_legacy_service_and_skips_hardened(self):
         unit_path = os.path.join(self.systemd_dir, 'openresty.service')
@@ -94,7 +95,8 @@ class TestOpenRestyServiceTemplateAndUpgrade(unittest.TestCase):
             self.mod.initDreplace()
             upgraded = _read_text(unit_path)
             self.assertIn('KillMode=mixed', upgraded)
-            self.assertIn('StartLimitBurst=3', upgraded)
+            self.assertIn('StartLimitBurst=5', upgraded)
+            self.assertIn('ExecStop=/bin/kill -s QUIT $MAINPID', upgraded)
             self.assertIn('PIDFile=', upgraded)
             self.assertIn('systemctl daemon-reload', cmds)
 
@@ -178,6 +180,7 @@ class TestOpenRestyPortConflictAndReloadSafety(unittest.TestCase):
                 (1002, self.mod.signal.SIGTERM),
                 (1003, self.mod.signal.SIGTERM),
             ])
+            self.assertIn('systemctl reset-failed openresty', cmds)
             self.assertIn('systemctl start openresty', cmds)
 
 
