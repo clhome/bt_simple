@@ -7,6 +7,7 @@ import time
 import json
 import threading
 import subprocess
+import signal
 import re
 
 
@@ -143,6 +144,79 @@ def healServerHeader(content):
     return content, need_write
 
 
+def _getInstalledVersion():
+    try:
+        ver_file = getServerDir() + '/version.pl'
+        if os.path.exists(ver_file):
+            ver = yf.readFile(ver_file)
+            if ver:
+                return str(ver).strip()
+    except Exception as _e:
+        _log.debug('[openresty] 读取 version.pl 异常已忽略: %s', _e)
+    return ''
+
+
+def healVhostHttp2Content(content):
+    """将已弃用的 `listen 443 ssl http2;` 幂等迁移为 `listen 443 ssl;` + `http2 on;`。
+
+    仅处理非注释行的 443 监听，保留 default_server 等附加选项；未命中时零修改。
+    """
+    if not content or 'http2' not in content:
+        return content, False
+
+    pattern = re.compile(
+        r'^([ \t]*listen[ \t]+(?:\[::\]:)?443[ \t]+[^;\n\r]*?\bssl\b)[ \t]+http2\b([^;\n\r]*;)',
+        re.MULTILINE,
+    )
+    new_content, count = pattern.subn(r'\1\2', content)
+    if count == 0:
+        return content, False
+
+    # 若尚未存在独立的 `http2 on/off;` 指令，则在最后一条 443 ssl 监听行后补一行 `http2 on;`
+    if not re.search(r'^[ \t]*http2[ \t]+(?:on|off)[ \t]*;', new_content, re.MULTILINE):
+        listen_matches = list(re.finditer(
+            r'^([ \t]*)listen[ \t]+(?:\[::\]:)?443[ \t]+[^;\n\r]*?\bssl\b[^;\n\r]*;',
+            new_content,
+            re.MULTILINE,
+        ))
+        if listen_matches:
+            last_m = listen_matches[-1]
+            indent = last_m.group(1) or '\t'
+            insert_pos = last_m.end()
+            new_content = (
+                new_content[:insert_pos]
+                + '\n' + indent + 'http2 on;'
+                + new_content[insert_pos:]
+            )
+
+    return new_content, (new_content != content)
+
+
+def healVhostHttp2Conf():
+    """OpenResty >= 1.25 时自动修复旧站点 vhost 中的 `listen ... http2` 弃用语法。"""
+    try:
+        version = _getInstalledVersion()
+        if not version or not yf.isSupportHttp3(version):
+            return
+        vhost_dir = os.path.join(yf.getServerDir(), 'web_conf', 'nginx', 'vhost')
+        if not os.path.isdir(vhost_dir):
+            return
+        for fname in os.listdir(vhost_dir):
+            if not fname.endswith('.conf'):
+                continue
+            fpath = os.path.join(vhost_dir, fname)
+            if not os.path.isfile(fpath):
+                continue
+            content = yf.readFile(fpath)
+            if not content or 'http2' not in content:
+                continue
+            healed, changed = healVhostHttp2Content(content)
+            if changed:
+                yf.writeFile(fpath, healed)
+    except Exception as _e:
+        _log.debug('[openresty] healVhostHttp2Conf 异常已忽略: %s', _e)
+
+
 def confSelfHeal():
     try:
         conf_file = getConf()
@@ -172,6 +246,9 @@ def confSelfHeal():
         # 执行目录权限与属主自愈，防止降权到 www 后 worker 进程写入 logs/temp 失败崩溃
         directoryPermissionSelfHeal()
 
+        # OpenResty >= 1.25 时幂等迁移旧 vhost 中的 `listen ... http2` 弃用语法，消除刷屏 warn
+        healVhostHttp2Conf()
+
         # 深度解耦自愈：若 OP 高性能防火墙 (OpenStar) 未安装或已被物理删除，则在此自动清理残留挂载，以杜绝 dofile init.lua 失败导致 OpenResty 启动崩溃
         openstar_dir = yf.getServerDir() + '/openstar'
         lua_conf_dir = yf.getServerDir() + '/web_conf/nginx/lua'
@@ -196,6 +273,21 @@ def confSelfHeal():
         _log.debug('[openresty] confSelfHeal 异常已忽略: %s', e)
 
 
+def _dirNeedsPermFix(path, target_uid, target_gid):
+    """基于 os.stat 的 O(1) 权限检查，避免每次 reload 递归 chown/chmod 整个缓存与日志目录。"""
+    if target_uid is None or target_gid is None:
+        return True
+    try:
+        st = os.stat(path)
+        if st.st_uid != target_uid or st.st_gid != target_gid:
+            return True
+        if (st.st_mode & 0o777) != 0o755:
+            return True
+        return False
+    except OSError:
+        return True
+
+
 def directoryPermissionSelfHeal():
     try:
         user = 'www'
@@ -206,6 +298,16 @@ def directoryPermissionSelfHeal():
         if current_os == 'darwin':
             user = 'root'
             user_group = 'staff'
+
+        target_uid = None
+        target_gid = None
+        try:
+            import pwd
+            import grp
+            target_uid = pwd.getpwnam(user).pw_uid
+            target_gid = grp.getgrnam(user_group).gr_gid
+        except Exception as _e:
+            _log.debug('[openresty] 解析用户组 uid/gid 异常已回退: %s', _e)
             
         nginx_dir = getServerDir() + "/nginx"
         if os.path.exists(nginx_dir):
@@ -221,48 +323,136 @@ def directoryPermissionSelfHeal():
                 nginx_dir + "/fastcgi_cache_temp"
             ]
             for d in target_dirs:
+                created = False
                 if not os.path.exists(d):
                     os.makedirs(d, exist_ok=True)
-                
-                # 递归地将属主赋予 www:www，并赋予 755 读写执行权限
-                yf.execShell(f"chown -R {user}:{user_group} {d}")
-                yf.execShell(f"chmod -R 755 {d}")
+                    created = True
+                if created or _dirNeedsPermFix(d, target_uid, target_gid):
+                    yf.safeExecShell(['chown', '-R', f'{user}:{user_group}', d])
+                    yf.safeExecShell(['chmod', '-R', '755', d])
 
             # 自动计算并加固全局站点日志目录 wwwlogs，防止虚拟主机因无写权限闪退且无 error.log 记录
             try:
                 wwwlogs_dir = os.path.abspath(yf.getServerDir() + "/../wwwlogs")
+                created = False
                 if not os.path.exists(wwwlogs_dir):
                     os.makedirs(wwwlogs_dir, exist_ok=True)
-                yf.execShell(f"chown -R {user}:{user_group} {wwwlogs_dir}")
-                yf.execShell(f"chmod -R 755 {wwwlogs_dir}")
+                    created = True
+                if created or _dirNeedsPermFix(wwwlogs_dir, target_uid, target_gid):
+                    yf.safeExecShell(['chown', '-R', f'{user}:{user_group}', wwwlogs_dir])
+                    yf.safeExecShell(['chmod', '-R', '755', wwwlogs_dir])
             except Exception as _e:
                 _log.debug('[openresty] directoryPermissionSelfHeal 异常已忽略: %s', _e)
     except Exception as e:
         _log.debug('[openresty] directoryPermissionSelfHeal 异常已忽略: %s', e)
 
 
-def getPortPid(port=80):
+def getPortPids(port=80):
+    """返回监听指定端口的所有进程 PID 列表（去重保序），避免单 PID 清理漏掉 worker 孤儿进程。"""
+    pids = []
+    seen = set()
     try:
         # 优先使用 ss
         res = yf.execShell("ss -tpln")
         if res[0] == '' or res[1] != '':
             res = yf.execShell("netstat -tpln")
-        
-        # 匹配监听指定端口的行，例如 :80 
+
         lines = res[0].split('\n')
+        port_tokens = (':%s ' % port, ':%s\t' % port, '.:%s ' % port)
         for line in lines:
-            if (':%s ' % port) in line or (':%s\t' % port) in line or ('.:%s ' % port) in line:
-                # ss 匹配 pid
-                pid_match = re.search(r'pid=(\d+)', line)
-                if pid_match:
-                    return int(pid_match.group(1))
-                # netstat 匹配 pid
-                pid_match_ns = re.search(r'(\d+)/[\w.-]+', line)
-                if pid_match_ns:
-                    return int(pid_match_ns.group(1))
+            if any(tok in line for tok in port_tokens):
+                matched = [int(m) for m in re.findall(r'pid=(\d+)', line)]
+                if not matched:
+                    matched = [int(m) for m in re.findall(r'(\d+)/[\w.-]+', line)]
+                for pid in matched:
+                    if pid > 1 and pid not in seen:
+                        seen.add(pid)
+                        pids.append(pid)
     except Exception as e:
-        _log.debug('[openresty] getPortPid 异常已忽略: %s', e)
-    return None
+        _log.debug('[openresty] getPortPids 异常已忽略: %s', e)
+    return pids
+
+
+def getPortPid(port=80):
+    pids = getPortPids(port)
+    return pids[0] if pids else None
+
+
+def _isSystemdActive():
+    rc, _out, _err = yf.execShellRc('systemctl is-active --quiet openresty')
+    return rc == 0
+
+
+def _findPortConflicts(ports=(80, 443)):
+    """检查给定端口占用情况。
+
+    返回三元组 (kind, detail, nginx_pids):
+    - kind == 'foreign': 存在非 nginx/openresty 进程占用，detail 为 (port, pname, pid)
+    - kind == 'nginx': 仅被 nginx/openresty 进程占用，nginx_pids 为全部监听 PID
+    - kind == 'free': 端口均未被占用
+    """
+    nginx_pids = []
+    seen = set()
+    for port in ports:
+        for pid in getPortPids(port):
+            pname = getProcessName(pid)
+            if pname not in ('nginx', 'openresty'):
+                return 'foreign', (port, pname, pid), []
+            if pid not in seen:
+                seen.add(pid)
+                nginx_pids.append(pid)
+    if nginx_pids:
+        return 'nginx', None, nginx_pids
+    return 'free', None, []
+
+
+def _stopOrphanOpenresty(pids, ports=(80, 443)):
+    """优雅清理脱管残留的 nginx/openresty 进程组（先 SIGTERM 再 SIGKILL，杜绝孤儿 worker）。"""
+    if not pids:
+        return
+    # 尝试补充 master PPID，确保 master 与 worker 同步清理
+    all_pids = list(pids)
+    seen = set(all_pids)
+    for pid in list(all_pids):
+        try:
+            stat_path = f'/proc/{pid}/stat'
+            if os.path.exists(stat_path):
+                raw = yf.readFile(stat_path) or ''
+                rparen = raw.rfind(')')
+                if rparen != -1:
+                    fields = raw[rparen + 2:].split()
+                    if len(fields) >= 2 and fields[1].isdigit():
+                        ppid = int(fields[1])
+                        if ppid > 1 and ppid not in seen and getProcessName(ppid) in ('nginx', 'openresty'):
+                            seen.add(ppid)
+                            all_pids.append(ppid)
+        except Exception as _e:
+            _log.debug('[openresty] 读取进程 %s stat 异常已忽略: %s', pid, _e)
+
+    def _send_sig(target_pids, sig):
+        for target_pid in target_pids:
+            try:
+                os.kill(target_pid, sig)
+            except ProcessLookupError:
+                continue
+            except Exception as _e:
+                _log.debug('[openresty] 向进程 %s 发送信号 %s 异常已忽略: %s', target_pid, sig, _e)
+
+    _send_sig(all_pids, signal.SIGTERM)
+
+    # 最多等待 2 秒让进程优雅释放端口
+    for _ in range(10):
+        time.sleep(0.2)
+        kind, _detail, remain = _findPortConflicts(ports)
+        if kind != 'nginx' or not remain:
+            return
+
+    # 仍有残留则整组强制清理
+    kind, _detail, remain = _findPortConflicts(ports)
+    if kind == 'nginx' and remain:
+        sigkill = getattr(signal, 'SIGKILL', signal.SIGTERM)
+        _send_sig(sorted(set(remain + all_pids)), sigkill)
+        time.sleep(0.3)
 
 
 def getProcessName(pid):
@@ -543,14 +733,26 @@ def initDreplace():
     # /usr/lib/systemd/system
     systemDir = yf.systemdCfgDir()
     systemService = systemDir + '/openresty.service'
-    if os.path.exists(systemDir) and not os.path.exists(systemService):
-        systemServiceTpl = getPluginDir() + '/init.d/openresty.service.tpl'
-        se_content = yf.readFile(systemServiceTpl)
-        if not se_content:
-            return None
-        se_content = se_content.replace('{$SERVER_PATH}', service_path)
-        yf.writeFile(systemService, se_content)
-        yf.execShell('systemctl daemon-reload')
+    if os.path.exists(systemDir):
+        need_write_unit = not os.path.exists(systemService)
+        if not need_write_unit:
+            existing_unit = yf.readFile(systemService) or ''
+            # 旧版 unit 存在 KillMode=process 或缺少 PIDFile / StartLimitBurst 时自动平滑升级，
+            # 防止绑定端口失败触发 2.5s 永动机重启写爆磁盘；已加固则零写入、零 daemon-reload。
+            if (
+                'KillMode=process' in existing_unit
+                or 'PIDFile=' not in existing_unit
+                or 'StartLimitBurst=' not in existing_unit
+            ):
+                need_write_unit = True
+        if need_write_unit:
+            systemServiceTpl = getPluginDir() + '/init.d/openresty.service.tpl'
+            se_content = yf.readFile(systemServiceTpl)
+            if not se_content:
+                return None
+            se_content = se_content.replace('{$SERVER_PATH}', service_path)
+            yf.writeFile(systemService, se_content)
+            yf.execShell('systemctl daemon-reload')
 
     return file_bin
 
@@ -580,19 +782,19 @@ def restyOp(method):
     # 执行配置语法自愈，杜绝常见语法损坏阻碍启动
     confSelfHeal()
 
-    # 在启动、重启或重载时，智能检查端口冲突并自愈
-    if method in ['start', 'restart', 'reload']:
-        port = 80
-        pid = getPortPid(port)
-        if pid:
-            pname = getProcessName(pid)
-            if pname in ['nginx', 'openresty']:
-                # 发现脱管残留的孤儿 nginx/openresty，强退释放端口
-                yf.execShell(f"kill -9 {pid}")
-                time.sleep(0.5)
-            else:
-                # 被其他服务占用，返回友好而清晰的错误
-                return f"ERROR: 端口 {port} 已被服务 [{pname}] (PID: {pid}) 占用。请先停用该服务后再启动 OpenResty！"
+    # 在启动或重启时检查 80/443 端口冲突并自愈：
+    # - reload 绝不杀进程（旧实现把 reload 也纳入 kill -9，会强杀 master 制造孤儿 worker）；
+    # - 仅当 systemd 未托管（脱管残留）时才优雅清理整组 nginx/openresty 进程，杜绝孤儿进程霸占端口。
+    if method in ('start', 'restart'):
+        kind, detail, nginx_pids = _findPortConflicts((80, 443))
+        if kind == 'foreign' and detail:
+            port, pname, pid = detail
+            return f"ERROR: 端口 {port} 已被服务 [{pname}] (PID: {pid}) 占用。请先停用该服务后再启动 OpenResty！"
+        if kind == 'nginx' and nginx_pids:
+            current_os_check = yf.getOs()
+            is_systemd_host = current_os_check != 'darwin' and not current_os_check.startswith('freebsd')
+            if not is_systemd_host or not _isSystemdActive():
+                _stopOrphanOpenresty(nginx_pids, (80, 443))
 
     file = initDreplace()
     if not file:

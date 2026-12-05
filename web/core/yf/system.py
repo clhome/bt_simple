@@ -318,14 +318,19 @@ def isDocker():
 
 
 def isSupportHttp3(version):
-    if version.startswith('1.25'):
-        return True 
-    if version.startswith('1.27'):
+    if not version:
+        return False
+    ver_str = str(version).strip().lower()
+    if ver_str.startswith('rtmp'):
         return True
-    if version.startswith('1.29'):
-        return True
-    if version.startswith('rtmp'):
-        return True
+    # 语义化版本比较：OpenResty >= 1.25（对应 Nginx >= 1.25.1）原生支持 HTTP/3 与独立 `http2 on;` 指令，
+    # 避免硬编码 1.25/1.27/1.29 漏掉 1.31.x 及未来所有新版本。
+    parts = re.findall(r'\d+', ver_str)
+    if len(parts) >= 2:
+        try:
+            return (int(parts[0]), int(parts[1])) >= (1, 25)
+        except ValueError:
+            return False
     return False
 
 

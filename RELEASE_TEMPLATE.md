@@ -75,7 +75,7 @@ yf rollback      # 一键回滚到上一次升级前的稳定版本
 > 本节由发布流水线自动注入，请勿手动编辑。面板自升级采用 **fail-closed** 机制：Release 正文若缺失有效的 SHA-256 签名校验摘要，将拒绝执行升级。  
 > Notice: The sha256 entry below is automatically injected by the CI release pipeline. The self-upgrade engine strictly enforces fail-closed verification.
 
-sha256: **SHA256**
+sha256: __SHA256__
 
 - **自升级包校验和 (In-place Upgrade Package SHA-256)**：对应 `temp/yf.zip`，由发布流水线自动生成并纳入 `SHA256SUMS` 签名。
 - **全量独立安装包校验和 (Full Standalone Tarball SHA-256)**：
