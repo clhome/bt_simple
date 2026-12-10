@@ -680,8 +680,12 @@ class TestPanelTaskRefresh(unittest.TestCase):
         src = _read(PANEL_TASK)
         self.assertIn('def redisReleaseIndex_step(', src)
         self.assertIn('REDIS_RELEASE_INDEX_INTERVAL', src)
-        self.assertIn('watchdog_scheduler.add_task(redisReleaseIndex_step,'
-                      ' REDIS_RELEASE_INDEX_INTERVAL)', src)
+        # 断言「挂在哪个调度器」要跟架构约定走，不能绑死变量名：Redis 官方索引抓取
+        # 属于慢速联网巡检，按双/三通道设计必须在通道 3（patrol_scheduler）错峰执行。
+        self.assertRegex(src,
+                         r'patrol_scheduler\.add_task\(redisReleaseIndex_step,\s*'
+                         r'REDIS_RELEASE_INDEX_INTERVAL',
+                         'Redis 版本索引刷新必须挂在通道 3 慢速巡检上（否则会阻塞看门狗）')
 
     def test_02_series_read_from_info_json(self):
         src = _read(PANEL_TASK)

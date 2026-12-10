@@ -95,9 +95,12 @@ class TestStaticAssetCacheBusting(unittest.TestCase):
                 "asset_v('app/i18n.js')",
                 "asset_v('language/' + current_lang + '/lan.js')",
             ],
+            # 首页不再引 site.js（站点列表专用的 91 个函数，首页一个都不用）；
+            # 该文件只在 site.html 加载并已断言。这里只锁「引了就必须带指纹」，
+            # 不锁「必须引哪个脚本」—— 后者属于页面减负时会被正当地删掉。
             'index.html': [
                 "asset_v('app/index.js')", "asset_v('app/soft.js')",
-                "asset_v('app/site.js')", "asset_v('js/echarts.min.js')",
+                "asset_v('js/echarts.min.js')",
             ],
             'monitor.html': ["asset_v('app/control.js')", "asset_v('js/echarts.min.js')"],
             'soft.html': ["asset_v('app/soft.js')"],

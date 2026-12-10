@@ -222,8 +222,13 @@ class PanelTaskHealStepTest(unittest.TestCase):
 
     def test_01_step_registered(self):
         self.assertIn('def phpPoolHeal_step():', self.src)
-        self.assertIn('add_task(phpPoolHeal_step, PHP_POOL_HEAL_INTERVAL)', self.src,
-                      '自愈步骤没挂到调度器上，等于没写')
+        # 只锁「契约」不锁行文：具体是哪个调度器实例、有没有传 initial_delay，
+        # 都属于可以随实现调整的细节。曾经写成字符串全等 `add_task(phpPoolHeal_step,
+        # PHP_POOL_HEAL_INTERVAL)`，任务从通道 1 挪到通道 3 并加了错峰 initial_delay
+        # 之后直接假红（产品没问题）。这里用正则允许 `initial_delay=...`。
+        self.assertRegex(self.src,
+                         r'add_task\(phpPoolHeal_step,\s*PHP_POOL_HEAL_INTERVAL',
+                         '自愈步骤没挂到调度器上，等于没写')
         self.assertIn('PHP_POOL_HEAL_INTERVAL', self.src)
 
     def test_02_heals_apt_and_compiled(self):

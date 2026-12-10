@@ -124,4 +124,11 @@
    - 重大改动或发版前在 Linux/CI 环境运行完整门禁：`python testsuite/run_all.py`。
    - 修复新的 P0/P1 安全或稳定性缺陷时，应在 `testsuite/` 补充对应的最小回归守卫用例。
 3. **文件格式核查**：确认本次所有变更文件均为 UTF-8 无 BOM + LF 换行，且工作区无未清理的临时测试文件。
+4. **守卫用例锁「契约」而非「实现写法」**：
+   
+   - **调度注册**：断言「步骤以该间隔注册」用正则 `add_task\(<step>,\s*<INTERVAL>`，禁止写死 `watchdog_scheduler.`，也禁止连闭括号一起字符串全等（`initial_delay=` 是合法追加参数）。要锁通道归属时明确断言 `patrol_scheduler`（慢速联网/巡检必须在通道 3，不得阻塞看门狗）并写明原因，而不是沿用旧变量名。
+   - **模板静态资源**：守卫只锁「凡引用的本地核心 JS/CSS 必须带 `&t={{ asset_v(...) }}`」，不锁「某页面必须引用某文件」。页面减负删掉未使用的脚本属正当变更，删除时同步更新期望清单，并在用例里写清依据（如 `site.js` 只服务站点列表页 `site.html`）。
+   - **反射/插件加载**：`callback()` 已改为先校验 `<plugin_dir>/<name>/<script>.py` 真实存在（`realpath` 必须落在插件目录内）再用 `importlib.util.spec_from_file_location` 独立加载；用例**禁止**再 patch `importlib.import_module`，必须落真实临时插件目录 + 真实 `.py` 文件来测（模板见 `test_plugin_callback_fix._temp_plugin_dir`）。
+   - **同步义务**：任何「搬线程 / 换加载机制 / 加默认参数 / 删页面脚本」的产品重构，必须在**同一次提交**内同步守卫用例。门禁报红先判是「测试过时（已搬走 / 进了另一个命名空间）」还是「产品回退」：前者改测试并写清依据，后者改产品，**严禁只删断言绕过**。
+   - 能用 AST 或行为断言就不要做字符串全等（正例：`test_php_security_baseline` 用 AST 定位 `add_task(...)` 调用）。
 

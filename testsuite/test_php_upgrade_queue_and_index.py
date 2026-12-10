@@ -236,8 +236,10 @@ class PanelTaskSelfHealTest(unittest.TestCase):
     def test_04_release_index_step_registered(self):
         src = _read(PANEL_TASK_PY)
         self.assertIn('def phpReleaseIndex_step(', src)
-        self.assertIn('add_task(phpReleaseIndex_step, PHP_RELEASE_INDEX_INTERVAL)', src,
-                      '官方版本索引刷新必须挂在面板任务进程里（否则没人刷新）')
+        # 正则而非字符串全等：注册时允许带 `initial_delay=` 错峰参数（联动测试已因此假红过一次）。
+        self.assertRegex(src,
+                         r'add_task\(phpReleaseIndex_step,\s*PHP_RELEASE_INDEX_INTERVAL',
+                         '官方版本索引刷新必须挂在面板任务进程里（否则没人刷新）')
         self.assertIn('PHP_RELEASE_INDEX_INTERVAL = 12 * 3600', src)
 
 

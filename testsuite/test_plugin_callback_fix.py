@@ -1,8 +1,11 @@
 # coding:utf-8
+import io
 import os
 import sys
 import json
+import shutil
 import inspect
+import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -31,6 +34,27 @@ class TestPluginCallbackFix(unittest.TestCase):
 
     def setUp(self):
         self.pg = YfPlugin.instance()
+
+    def _temp_plugin_dir(self, scripts):
+        """造一个真实临时插件目录（含 `task_manager/<script>.py`）并返回路径。
+
+        产品侧 `callback()` 已改成 fail-closed：先校验
+        `<plugin_dir>/<name>/<script>.py` 真实存在且 realpath 在插件目录内，
+        再用 `importlib.util.spec_from_file_location` 独立加载。
+
+        旧用例 patch `importlib.import_module` 的方式已**完全不生效**：
+        既过不了文件存在性校验，也命中不了新的加载路径（CI 一次红了 4 个）。
+        改为落真实文件，顺带覆盖「安全加固后依然能正常反射调用」这个契约。
+        """
+        tmp = tempfile.mkdtemp(prefix='yf_plugin_cb_')
+        self.addCleanup(shutil.rmtree, tmp, True)
+        pkg = os.path.join(tmp, 'task_manager')
+        os.makedirs(pkg, exist_ok=True)
+        for script, body in scripts.items():
+            path = os.path.join(pkg, script + '.py')
+            with io.open(path, 'w', encoding='utf-8', newline='\n') as fh:
+                fh.write(body)
+        return tmp
 
     def test_01_re_and_inspect_imported(self):
         """测试 web/utils/plugin.py 成功导入 re 和 inspect，无 NameError"""
@@ -61,72 +85,53 @@ class TestPluginCallbackFix(unittest.TestCase):
 
     def test_03_adaptive_dispatch_single_dict_arg(self):
         """测试单字典参数函数（如 def func(args = {})）：兼容 task_manager_index.py 形式"""
-        # 模拟插件模块
-        dummy_mod = type(sys)('dummy_plugin')
-        received = {}
-
-        def sample_get_process_list(args={}):
-            received['type'] = type(args)
-            received['args'] = args
-            return {'status': True, 'count': len(args)}
-
-        dummy_mod.sample_get_process_list = sample_get_process_list
-
-        with patch('importlib.import_module', return_value=dummy_mod):
+        tmp = self._temp_plugin_dir({'dummy_script': (
+            'def sample_get_process_list(args={}):\n'
+            "    return {'status': True, 'count': len(args), 'args': args}\n")})
+        with patch.object(self.pg, '_plugin__plugin_dir', tmp):
             res, data = self.pg.callback(
                 'task_manager',
                 'sample_get_process_list',
                 args='{"sortx":"cpu_percent","reverse":"True","search":""}',
                 script='dummy_script'
             )
-            self.assertTrue(res, f"调用失败: {data}")
-            self.assertEqual(received['type'], dict, "参数应被正确反序列化为字典传递")
-            self.assertEqual(received['args'].get('sortx'), 'cpu_percent')
-            self.assertEqual(received['args'].get('reverse'), 'True')
-            self.assertEqual(data.get('status'), True)
+        self.assertTrue(res, f"调用失败: {data}")
+        self.assertEqual(data.get('status'), True)
+        self.assertEqual(data.get('count'), 3, "三个键都要作为字典整体传给单参数函数")
+        self.assertEqual(data['args'].get('sortx'), 'cpu_percent')
+        self.assertEqual(data['args'].get('reverse'), 'True')
 
     def test_04_adaptive_dispatch_keyword_args(self):
         """测试具体关键字参数函数（如 def func(name, count=1)）"""
-        dummy_mod = type(sys)('dummy_plugin2')
-        received = {}
-
-        def sample_kw_func(name, count=1):
-            received['name'] = name
-            received['count'] = count
-            return f"{name}:{count}"
-
-        dummy_mod.sample_kw_func = sample_kw_func
-
-        with patch('importlib.import_module', return_value=dummy_mod):
+        tmp = self._temp_plugin_dir({'dummy_script2': (
+            'def sample_kw_func(name, count=1):\n'
+            '    return "%s:%s" % (name, count)\n')})
+        with patch.object(self.pg, '_plugin__plugin_dir', tmp):
             res, data = self.pg.callback(
                 'task_manager',
                 'sample_kw_func',
                 args='{"name":"cpu","count":4}',
                 script='dummy_script2'
             )
-            self.assertTrue(res)
-            self.assertEqual(received['name'], 'cpu')
-            self.assertEqual(received['count'], 4)
-            self.assertEqual(data, "cpu:4")
+        self.assertTrue(res, f"调用失败: {data}")
+        self.assertEqual(data, "cpu:4")
 
     def test_05_adaptive_dispatch_no_arg(self):
         """测试无参数函数（如 def func()）"""
-        dummy_mod = type(sys)('dummy_plugin3')
-
-        def sample_no_arg():
-            return "ok_no_arg"
-
-        dummy_mod.sample_no_arg = sample_no_arg
-
-        with patch('importlib.import_module', return_value=dummy_mod):
+        tmp = self._temp_plugin_dir({'dummy_script3': (
+            'def sample_no_arg():\n'
+            '    return "ok_no_arg"\n')})
+        with patch.object(self.pg, '_plugin__plugin_dir', tmp):
             # 传入空 args
-            res, data = self.pg.callback('task_manager', 'sample_no_arg', args='', script='dummy_script3')
-            self.assertTrue(res)
+            res, data = self.pg.callback('task_manager', 'sample_no_arg', args='',
+                                         script='dummy_script3')
+            self.assertTrue(res, f"调用失败: {data}")
             self.assertEqual(data, "ok_no_arg")
 
             # 即使前端传入了无用 args，也能正常安全调用
-            res, data = self.pg.callback('task_manager', 'sample_no_arg', args='{"foo":"bar"}', script='dummy_script3')
-            self.assertTrue(res)
+            res, data = self.pg.callback('task_manager', 'sample_no_arg',
+                                         args='{"foo":"bar"}', script='dummy_script3')
+            self.assertTrue(res, f"调用失败: {data}")
             self.assertEqual(data, "ok_no_arg")
 
     def test_06_task_manager_index_signatures(self):
@@ -225,53 +230,12 @@ class TestPluginCallbackFix(unittest.TestCase):
 
     def test_09_simulate_all_task_manager_frontend_calls(self):
         """全面模拟 task_manager.js 中所有 tmPostCallback 前端请求分发"""
-        tm_mock_module = type(sys)('task_manager_index_mock')
-        calls_record = []
-
-        def mock_get_process_list(args={}):
-            calls_record.append(('get_process_list', args))
-            return {'status': True, 'process_list': [], 'meter_head': {}}
-
-        def mock_set_meter_head(args={}):
-            calls_record.append(('set_meter_head', args))
-            return True
-
-        def mock_get_network_list(args={}):
-            calls_record.append(('get_network_list', args))
-            return []
-
-        def mock_get_service_list(args={}):
-            calls_record.append(('get_service_list', args))
-            return []
-
-        def mock_get_run_list(args={}):
-            calls_record.append(('get_run_list', args))
-            return []
-
-        def mock_get_cron_list(args={}):
-            calls_record.append(('get_cron_list', args))
-            return []
-
-        def mock_get_who(args={}):
-            calls_record.append(('get_who', args))
-            return []
-
-        def mock_get_process_info(args={}):
-            calls_record.append(('get_process_info', args))
-            return {'pid': args.get('pid')}
-
-        def mock_kill_process_all(pid):
-            calls_record.append(('kill_process_all', pid))
-            return True
-
-        tm_mock_module.get_process_list = mock_get_process_list
-        tm_mock_module.set_meter_head = mock_set_meter_head
-        tm_mock_module.get_network_list = mock_get_network_list
-        tm_mock_module.get_service_list = mock_get_service_list
-        tm_mock_module.get_run_list = mock_get_run_list
-        tm_mock_module.get_cron_list = mock_get_cron_list
-        tm_mock_module.get_who = mock_get_who
-        tm_mock_module.get_process_info = mock_get_process_info
+        funcs = ['get_process_list', 'set_meter_head', 'get_network_list',
+                 'get_service_list', 'get_run_list', 'get_cron_list', 'get_who',
+                 'get_process_info']
+        # 每个函数原样回显 args，用例据此断言「前端参数字典完整到达插件侧」
+        body = '\n\n'.join('def %s(args={}):\n    return args' % f for f in funcs) + '\n'
+        tmp = self._temp_plugin_dir({'task_manager_index': body})
 
         test_cases = [
             ('get_process_list', '{"sortx":"cpu_percent","reverse":"undefined","search":"","version":"1.0"}'),
@@ -284,16 +248,27 @@ class TestPluginCallbackFix(unittest.TestCase):
             ('get_process_info', '{"pid":1234,"version":"1.0"}'),
         ]
 
-        with patch('importlib.import_module', return_value=tm_mock_module):
+        with patch.object(self.pg, '_plugin__plugin_dir', tmp):
             for func_name, args_str in test_cases:
-                res, data = self.pg.callback('task_manager', func_name, args=args_str, script='task_manager_index')
+                res, data = self.pg.callback('task_manager', func_name,
+                                             args=args_str, script='task_manager_index')
                 self.assertTrue(res, f"调用 {func_name} 失败: {data}")
+                self.assertIsInstance(data, dict, f"{func_name} 收到的参数不是字典")
+                self.assertEqual(data.get('version'), '1.0')
 
-        self.assertEqual(len(calls_record), 8)
-        # 验证每个调用接收到的参数均为字典且完整
-        for func_name, arg in calls_record:
-            self.assertIsInstance(arg, dict)
-            self.assertEqual(arg.get('version'), '1.0')
+    def test_10_missing_script_is_fail_closed(self):
+        """脚本不存在必须直接拒绝（fail-closed），不得回退到 import_module 猜模块名。
+
+        `script=` 来自前端：若只看「插件目录存在」就按名字 import，
+        等于允许用 `sys.path` / `sys.modules` 里的同名模块顶替插件脚本。
+        本用例锁死该加固（此前仅靠上面那些 mock `importlib.import_module` 的
+        旧用例根本覆盖不到，所以它们才会在产品改造后整体假红）。
+        """
+        res, msg = self.pg.callback('task_manager', 'get_process_list',
+                                    script='no_such_script_xyz')
+        self.assertFalse(res, '缺失的插件脚本不得被调用')
+        self.assertIn('不存在', msg)
+        self.assertIn('no_such_script_xyz', msg)
 
 
 if __name__ == '__main__':
