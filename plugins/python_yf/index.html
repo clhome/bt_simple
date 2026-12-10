@@ -71,15 +71,28 @@
 .py-version-card h3 { margin: 0 0 10px 0; font-size: 18px; color: #333; }
 .py-version-card p { margin: 0 0 10px 0; font-size: 13px; color: #666; }
 .py-version-card .bt-btn { float: right; margin-top: -30px; }
-.py-list-container { max-height: 540px; overflow-y: auto; padding-right: 10px; }
-.py-list-container::-webkit-scrollbar { width: 6px; }
-.py-list-container::-webkit-scrollbar-thumb { background: #e2e2e2; border-radius: 4px; }
+.py-list-container { padding-right: 2px; }
+
+/* 说明页卡片样式 */
+.yf-readme-container { color: #333; line-height: 1.65; font-size: 13px; }
+.yf-readme-card { background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 16px 18px; margin-bottom: 14px; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04); }
+.yf-readme-title { font-size: 15px; font-weight: bold; color: #20a53a; margin: 0 0 10px 0; border-left: 3px solid #20a53a; padding-left: 8px; }
+.yf-readme-list { padding-left: 18px; margin: 0; }
+.yf-readme-list li { margin-bottom: 8px; }
+.yf-readme-list li:last-child { margin-bottom: 0; }
+.yf-readme-steps { padding-left: 18px; margin: 0; }
+.yf-readme-steps li { margin-bottom: 10px; list-style-type: decimal; }
+.yf-readme-steps li:last-child { margin-bottom: 0; }
+.yf-readme-code { background: #1e293b; color: #f1f5f9; padding: 10px 12px; border-radius: 6px; font-family: Consolas, Monaco, monospace; font-size: 12px; margin: 6px 0 2px 0; overflow-x: auto; line-height: 1.55; }
+.yf-readme-code .hl { color: #4ade80; }
+.yf-readme-tip { background: #f0fdf4; border-left: 3px solid #20a53a; padding: 10px 12px; border-radius: 0 6px 6px 0; color: #374151; font-size: 12.5px; }
 </style>
 <div class="bt-form">
     <div class="bt-w-main">
         <div class="bt-w-menu">
             <p class="bgw" onclick="py_yf.show_installed()">已安装版本</p>
             <p onclick="py_yf.show_available()">可用版本</p>
+            <p onclick="py_yf.show_readme()">说明</p>
         </div>
         <div class="bt-w-con pd15">
             <div class="plugin_body">
@@ -88,6 +101,7 @@
                 </div>
             </div>
         </div>
+        <div id="py_yf_footer" class="plugin-copyright" data-i18n="衢州御风科技有限公司 出品" style="position: absolute; bottom: 12px; right: 25px; font-size: 12px; color: #b0b0b0; letter-spacing: 1px; z-index: 10; pointer-events: none; background: rgba(255, 255, 255, 0.85); padding: 2px 6px; border-radius: 4px;">衢州御风科技有限公司 出品</div>
     </div>
 </div>
 <script type="text/javascript">
@@ -160,6 +174,8 @@ var py_yf = {
             // 每次刷新重新判断当前选中的是哪个 tab
             if($('.bt-w-menu p:eq(1)').hasClass('bgw')){
                 _this.show_available();
+            } else if($('.bt-w-menu p:eq(2)').hasClass('bgw')){
+                _this.show_readme();
             } else {
                 _this.show_installed();
             }
@@ -256,6 +272,44 @@ var py_yf = {
         $('#py_yf_list').html(html);
     },
     
+    show_readme: function() {
+        var html = '<div class="yf-readme-container">' +
+            '<div class="yf-readme-card">' +
+                '<div class="yf-readme-title">' + pyEsc(pt('插件功能介绍')) + '</div>' +
+                '<p style="margin:0 0 10px 0; color:#4b5563;">' + pyEsc(pt('御风 Python 多版本管理器基于 uv 构建，可在同一台服务器上极速安装与管理多个 Python 版本，并为项目创建相互隔离的 .venv 虚拟环境，避免影响系统自带 Python。')) + '</p>' +
+                '<ul class="yf-readme-list">' +
+                    '<li><strong>' + pyEsc(pt('多版本极速安装')) + '</strong>：' + pyEsc(pt('在「可用版本」中一键安装所需 CPython 版本，独立存放于 ~/.local/share/uv/python，互不冲突。')) + '</li>' +
+                    '<li><strong>' + pyEsc(pt('项目虚拟环境隔离')) + '</strong>：' + pyEsc(pt('在「已安装版本」中为项目根目录创建 .venv 虚拟环境，支持一键打开目录与复制激活命令。')) + '</li>' +
+                    '<li><strong>' + pyEsc(pt('系统安全保护')) + '</strong>：' + pyEsc(pt('系统自带或其他外部 Python 标记为「系统环境」禁止卸载；存在关联虚拟环境的版本禁止卸载，防止误删中断业务。')) + '</li>' +
+                '</ul>' +
+            '</div>' +
+            '<div class="yf-readme-card">' +
+                '<div class="yf-readme-title">' + pyEsc(pt('快速使用指南')) + '</div>' +
+                '<ol class="yf-readme-steps">' +
+                    '<li><strong>' + pyEsc(pt('安装 Python 版本')) + '</strong>：' + pyEsc(pt('点击左侧「可用版本」，选择所需版本并点击「一键安装」。')) + '</li>' +
+                    '<li><strong>' + pyEsc(pt('创建虚拟环境')) + '</strong>：' + pyEsc(pt('切换到「已安装版本」，点击对应版本右侧的「创建虚拟环境」，选择项目根目录后将自动生成 .venv 文件夹。')) + '</li>' +
+                    '<li><strong>' + pyEsc(pt('激活环境并安装依赖')) + '</strong>：' + pyEsc(pt('点击「应用环境命令」复制激活命令，在终端执行后即可安装项目依赖：')) +
+                        '<div class="yf-readme-code">cd /www/wwwroot/my_project &amp;&amp; source .venv/bin/activate<br><span class="hl">uv pip install -r requirements.txt</span></div>' +
+                    '</li>' +
+                    '<li><strong>' + pyEsc(pt('配置后台守护进程')) + '</strong>：' + pyEsc(pt('在御风进程管理器或 Systemd 中启动项目时，请直接使用虚拟环境内 Python 的绝对路径，不要使用 source 命令：')) +
+                        '<div class="yf-readme-code"><span class="hl">/www/wwwroot/my_project/.venv/bin/python main.py</span></div>' +
+                    '</li>' +
+                '</ol>' +
+            '</div>' +
+            '<div class="yf-readme-card">' +
+                '<div class="yf-readme-title">' + pyEsc(pt('注意事项')) + '</div>' +
+                '<div class="yf-readme-tip">' +
+                    '<ul class="yf-readme-list">' +
+                        '<li>' + pyEsc(pt('卸载 Python 版本前，需先删除该版本下方关联的所有虚拟环境。')) + '</li>' +
+                        '<li>' + pyEsc(pt('若已手动删除项目中的 .venv 目录，可在列表中点击对应虚拟环境的「删除」清理残留记录。')) + '</li>' +
+                        '<li>' + pyEsc(pt('在虚拟环境中推荐使用 uv pip install 替代传统 pip install，依赖解析与安装速度更快。')) + '</li>' +
+                    '</ul>' +
+                '</div>' +
+            '</div>' +
+        '</div>';
+        $('#py_yf_list').html(html);
+    },
+    
     install: function(version_name) {
         var _this = this;
         layer.confirm(pt('确定要安装 [') + pyEsc(version_name) + '] 吗？安装过程可能需要几十秒时间，请耐心等待。', {title: pt('安装 Python'), icon:3}, function(index){
@@ -331,6 +385,8 @@ var py_yf = {
 };
 
 py_yf.init();
+
+$('#py_yf_footer').text(pt('衢州御风科技有限公司 出品'));
 
 if (window.YfI18n && typeof window.YfI18n.translatePluginDOM === 'function') {
     window.YfI18n.translatePluginDOM($('.bt-form'), 'python_yf');
