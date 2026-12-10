@@ -136,7 +136,7 @@ function getAuditFile(log_name) {
         for (var i = 0; i < plist.length; i++) {
           tbody += '<tr>';
           for (var vv in plist[i]) {
-            tbody += '<td>' + plist[i][vv] + '</td>';
+            tbody += '<td>' + logsEsc(plist[i][vv]) + '</td>';
           }
           tbody += '</tr>';
         }
@@ -146,7 +146,7 @@ function getAuditFile(log_name) {
         });
       } else if (typeof data == 'string') {
         var cc = '<div id="logAuditPre">\
-            		<pre style="height: 100%; background-color: rgb(51, 51, 51); color: rgb(255, 255, 255); overflow-x: hidden; overflow-wrap: break-word; white-space: pre-wrap;"><code>' + data + '</code></pre>\
+            		<pre style="height: 100%; background-color: rgb(51, 51, 51); color: rgb(255, 255, 255); overflow-x: hidden; overflow-wrap: break-word; white-space: pre-wrap;"><code>' + logsEsc(data) + '</code></pre>\
             	</div>';
         $('#logAudit .logAuditContent').html(cc);
       }

@@ -31,7 +31,6 @@ import thisdb
 
 _log = logging.getLogger('yf.setting')
 
-cpu_info = system.getCpuInfo()
 # Flask-SocketIO 要求 worker 数量必须为 1，多 worker 会导致 SocketIO 握手 400 错误。
 # 此外 yf.writeSpeed/getSpeed 的进度是**进程内存态**，登录状态缓存也是进程内存态，
 # 多 worker 下会出现上传/下载进度串台、封禁计数不共享。默认固定 1。
@@ -59,7 +58,7 @@ from utils.firewall import Firewall as YfFirewall
 default_port_file = panel_dir+'/data/port.pl'
 if os.path.exists(default_port_file):
     panel_port = yf.readFile(default_port_file)
-    panel_port.strip()
+    panel_port = panel_port.strip()
     YfFirewall.instance().addAcceptPort(panel_port,'PANEL端口', 'port')
 else:
     panel_port = str(random.randint(10000, 65530))
@@ -111,11 +110,12 @@ if panel_ssl_state['ready']:
     # 但面板的 WebSocket（flask-socketio/simple-websocket）不支持 h2，故不开启。
 
 
-# 线程数按 CPU 自适应：低配 2（少线程少内存），高配最多 8。
+# 线程数按 CPU（经 cgroup 配额修正）自适应：低配 2（少线程少内存），高配最多 8。
 # 长阻塞操作已另有超时上界（见 panel_task / utils.plugin），多线程可提升并发容错。
 threads = 4
 try:
-    _ncpu = os.cpu_count() or 2
+    from core import resources as _res
+    _ncpu = int(_res.get_resource_info().get('cpu') or os.cpu_count() or 2)
     threads = max(2, min(8, _ncpu * 2))
 except Exception:
     threads = 4

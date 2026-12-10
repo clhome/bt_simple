@@ -210,6 +210,15 @@ class monitor:
 
     def getDiskInfo(self):
         now_diskinfo = psutil.disk_io_counters()
+        if now_diskinfo is None:
+            return {
+                'read_count': 0,
+                'write_count': 0,
+                'read_bytes': 0,
+                'write_bytes': 0,
+                'read_time': 0,
+                'write_time': 0,
+            }
         if self._diskinfo is None:
             self._diskinfo = now_diskinfo
 
@@ -256,7 +265,9 @@ class monitor:
         return data
 
     def run(self):
-        self.initDBFile()
+        if not getattr(self, '_db_inited', False):
+            self.initDBFile()
+            self._db_inited = True
         monitor_day = self.getMonitorDay()
         
         info = {}
@@ -274,37 +285,39 @@ class monitor:
         addtime = int(time.time())
         deltime = addtime - (monitor_day * 86400)
 
-        # CPU/内存/GPU数据入库
         cpu_mem_data = (info['used'], info['mem'], gpu_used, addtime)
-        cmd_objm = yf.M('cpuio').dbPos(yf.getPanelDataDir(),'system')
-        cmd_objm.add('pro,mem,gpu,addtime', cpu_mem_data)
-
-        # 网络数据入库
         netio_data = (netio['up'] / 5, netio['down'] / 5, netio['upTotal'], netio['downTotal'], netio['downPackets'], netio['upPackets'], addtime)
-        network_objm = yf.M('network').dbPos(yf.getPanelDataDir(),'system')
-        network_objm.add('up,down,total_up,total_down,down_packets,up_packets,addtime', netio_data)
-
-        # 磁盘数据入库
         disk_data = (diskio['read_count'], diskio['write_count'], diskio['read_bytes'], diskio['write_bytes'], diskio['read_time'], diskio['write_time'], addtime)
-        disk_objm = yf.M('diskio').dbPos(yf.getPanelDataDir(),'system')
-        disk_objm.add('read_count,write_count,read_bytes,write_bytes,read_time,write_time,addtime', disk_data)
-
-        # 负载数据入库
         load_data = self.getLoadAverage()
         lpro = round((load_data['one'] / load_data['max']) * 100, 2)
         if lpro > 100:
             lpro = 100
-        load_objm = yf.M('load_average').dbPos(yf.getPanelDataDir(),'system')
-        load_objm.add('pro,one,five,fifteen,addtime', (lpro, load_data['one'], load_data['five'], load_data['fifteen'], addtime))
+        load_row = (lpro, load_data['one'], load_data['five'], load_data['fifteen'], addtime)
+
+        # 单事务合并写入 4 张监控表，减少 75% 磁盘 fsync 写放大
+        db_file = os.path.join(yf.getPanelDataDir(), 'system.db')
+        try:
+            import sqlite3
+            with sqlite3.connect(db_file, timeout=30) as _conn:
+                _conn.execute('INSERT INTO cpuio(pro,mem,gpu,addtime) VALUES(?,?,?,?)', cpu_mem_data)
+                _conn.execute('INSERT INTO network(up,down,total_up,total_down,down_packets,up_packets,addtime) VALUES(?,?,?,?,?,?,?)', netio_data)
+                _conn.execute('INSERT INTO diskio(read_count,write_count,read_bytes,write_bytes,read_time,write_time,addtime) VALUES(?,?,?,?,?,?,?)', disk_data)
+                _conn.execute('INSERT INTO load_average(pro,one,five,fifteen,addtime) VALUES(?,?,?,?,?)', load_row)
+        except Exception:
+            # 异常降级回退原逐表写入路径
+            yf.M('cpuio').dbPos(yf.getPanelDataDir(), 'system').add('pro,mem,gpu,addtime', cpu_mem_data)
+            yf.M('network').dbPos(yf.getPanelDataDir(), 'system').add('up,down,total_up,total_down,down_packets,up_packets,addtime', netio_data)
+            yf.M('diskio').dbPos(yf.getPanelDataDir(), 'system').add('read_count,write_count,read_bytes,write_bytes,read_time,write_time,addtime', disk_data)
+            yf.M('load_average').dbPos(yf.getPanelDataDir(), 'system').add('pro,one,five,fifteen,addtime', load_row)
 
         # 历史监控数据清理（降频批处理：每 3600 秒批量执行一次，避免每 15 秒全表扫描与写入放大）
         if addtime - self._last_clean_time > 3600:
             self._last_clean_time = addtime
             try:
-                cmd_objm.where("addtime<?", (deltime,)).delete()
-                network_objm.where("addtime<?", (deltime,)).delete()
-                disk_objm.where("addtime<?", (deltime,)).delete()
-                load_objm.where("addtime<?", (deltime,)).delete()
+                yf.M('cpuio').dbPos(yf.getPanelDataDir(), 'system').where("addtime<?", (deltime,)).delete()
+                yf.M('network').dbPos(yf.getPanelDataDir(), 'system').where("addtime<?", (deltime,)).delete()
+                yf.M('diskio').dbPos(yf.getPanelDataDir(), 'system').where("addtime<?", (deltime,)).delete()
+                yf.M('load_average').dbPos(yf.getPanelDataDir(), 'system').where("addtime<?", (deltime,)).delete()
             except Exception as clean_ex:
                 yf.writeFileLog("clean history monitor error: " + str(clean_ex))
 

@@ -390,8 +390,12 @@ function getInfo() {
 
 
 function getGpuInfo() {
+    if (window._yfNoGpu) {
+        return;
+    }
     $.get('/system/get_gpu_info', function(res) {
         if (!res.status || !res.data || res.data.length === 0) {
+            window._yfNoGpu = true;
             $("#gpuChart").hide();
             return;
         }
@@ -417,6 +421,7 @@ function getGpuInfo() {
             });
         }
     }, 'json').fail(function() {
+        window._yfNoGpu = true;
         $("#gpuChart").hide();
     });
 }
@@ -1960,7 +1965,7 @@ var index = {
             setImg();
             showCpuTips(net);
             
-            if ($("#gpuChart").length > 0) {
+            if ($("#gpuChart").length > 0 && !window._yfNoGpu) {
                 getGpuInfo();
             }
 

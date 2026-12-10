@@ -264,16 +264,23 @@ def get_release_info():
         return yf.returnData(True, 'ok', content)
     return yf.returnData(False, 'system.py_msg_d56c7a')
 
+_PANEL_PROC = None
+
+
 # 获取面板自身占用的系统资源
 @blueprint.route('/get_panel_resources', endpoint='get_panel_resources', methods=['GET'])
 @panel_login_required
 def get_panel_resources():
+    global _PANEL_PROC
     import psutil
     import os
     try:
-        process = psutil.Process(os.getpid())
+        if _PANEL_PROC is None or _PANEL_PROC.pid != os.getpid():
+            _PANEL_PROC = psutil.Process(os.getpid())
+        process = _PANEL_PROC
         mem_info = process.memory_info()
-        cpu_percent = process.cpu_percent(interval=0.1)
+        # 使用非阻塞 cpu_percent(interval=None)，避免每次请求硬阻塞 gthread 工作线程 100ms
+        cpu_percent = process.cpu_percent(interval=None)
         mem_mb = mem_info.rss / 1024 / 1024
         
         children = process.children(recursive=True)
@@ -383,12 +390,6 @@ def speed_test():
     # 启动测速子进程 (Linux)
     try:
         import subprocess
-        log_file = open(log_path, 'w', encoding='utf-8')
-        try:
-            os.chmod(sh_path, 0o755)
-        except Exception as _e:
-            _log.debug('[system] 测速脚本加执行位失败: %s', _e)
-            
         sub_env = os.environ.copy()
         try:
             import psutil
@@ -397,14 +398,20 @@ def speed_test():
             sub_env['TOTAL_MEM_MB'] = str(total_mb)
         except Exception as _e:
             _log.debug('[system] 采集总内存失败: %s', _e)
-            
-        _speed_test_process = subprocess.Popen(
-            ["bash", sh_path],
-            stdout=log_file,
-            stderr=log_file,
-            env=sub_env,
-            preexec_fn=os.setsid if hasattr(os, 'setsid') else None
-        )
+
+        # 父进程通过 with 打开并在 Popen 继承 FD 后立即关闭，防止 FD 泄漏；使用 start_new_session 替代 preexec_fn
+        try:
+            os.chmod(sh_path, 0o755)
+        except Exception as _e:
+            _log.debug('[system] 测速脚本加执行位失败: %s', _e)
+        with open(log_path, 'w', encoding='utf-8') as log_file:
+            _speed_test_process = subprocess.Popen(
+                ["bash", sh_path],
+                stdout=log_file,
+                stderr=log_file,
+                env=sub_env,
+                start_new_session=(os.name != 'nt')
+            )
         return yf.returnData(True, 'OK', log_path)
     except Exception as e:
         return yf.returnData(False, 'admin.py_msg_a96e77', None, str(e))

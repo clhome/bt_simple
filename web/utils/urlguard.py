@@ -55,10 +55,17 @@ def _msg(key, default, *args):
     return out
 
 
+_CGNAT_NET = ipaddress.ip_network('100.64.0.0/10')
+
+
 def is_public_ip(ip_str):
     try:
         ip = ipaddress.ip_address(str(ip_str).split('%')[0])
     except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    if isinstance(ip, ipaddress.IPv4Address) and ip in _CGNAT_NET:
         return False
     return not (ip.is_private or ip.is_loopback or ip.is_link_local or
                 ip.is_multicast or ip.is_reserved or ip.is_unspecified)

@@ -2410,35 +2410,39 @@ class plugin(object):
                         k = info[i].get('title', info[i]['name'])
                     info[i]['status'] = cached_data.get(k, False)
 
-                # 启动后台受控并发线程异步增量刷新（最大并发为4，使用checkStatusReal穿透旧缓存刷新）
-                import copy
-                info_copy = copy.deepcopy(info)
-                def _async_refresh():
-                    try:
-                        fresh_data = {}
-                        installed_items = [item for item in info_copy if item.get('setup', False) and item.get('display_status', True)]
-                        if installed_items:
-                            with ThreadPoolExecutor(max_workers=4) as executor:
-                                results = list(executor.map(self.checkStatusReal, installed_items))
-                                for item, status_val in zip(installed_items, results):
-                                    k = item['name']
-                                    if 'coexist' in item and item['coexist']:
-                                        k = item.get('title', item['name'])
-                                    fresh_data[k] = status_val
-                        
-                        # 增量合并更新缓存，严禁暴力覆盖，杜绝多分类/分页切换时缓存被踩踏抹除
-                        curr_data = thisdb.getOptionByJson(self.__plugin_status_cachekey, default={})
-                        if not isinstance(curr_data, dict):
-                            curr_data = {}
-                        curr_data.update(fresh_data)
-                        thisdb.setOption(self.__plugin_status_cachekey, json.dumps(curr_data))
-                        self.__plugin_status_data = curr_data
-                    except Exception as e:
-                        yf.writeFileLog('async refresh plugin status error: ' + str(e))
+                # 启动后台受控并发线程异步增量刷新（带 15s 冷却防抖，防止高频请求引发线程风暴）
+                _now_ts = time.time()
+                _last_ts = getattr(self, '_Plugin__last_async_refresh_ts', 0.0)
+                if (_now_ts - _last_ts) >= 15.0:
+                    self._Plugin__last_async_refresh_ts = _now_ts
+                    import copy
+                    info_copy = copy.deepcopy(info)
+                    def _async_refresh():
+                        try:
+                            fresh_data = {}
+                            installed_items = [item for item in info_copy if item.get('setup', False) and item.get('display_status', True)]
+                            if installed_items:
+                                with ThreadPoolExecutor(max_workers=4) as executor:
+                                    results = list(executor.map(self.checkStatusReal, installed_items))
+                                    for item, status_val in zip(installed_items, results):
+                                        k = item['name']
+                                        if 'coexist' in item and item['coexist']:
+                                            k = item.get('title', item['name'])
+                                        fresh_data[k] = status_val
+                            
+                            # 增量合并更新缓存，严禁暴力覆盖，杜绝多分类/分页切换时缓存被踩踏抹除
+                            curr_data = thisdb.getOptionByJson(self.__plugin_status_cachekey, default={})
+                            if not isinstance(curr_data, dict):
+                                curr_data = {}
+                            curr_data.update(fresh_data)
+                            thisdb.setOption(self.__plugin_status_cachekey, json.dumps(curr_data))
+                            self.__plugin_status_data = curr_data
+                        except Exception as e:
+                            yf.writeFileLog('async refresh plugin status error: ' + str(e))
 
-                refresh_thread = threading.Thread(target=_async_refresh)
-                refresh_thread.daemon = True
-                refresh_thread.start()
+                    refresh_thread = threading.Thread(target=_async_refresh)
+                    refresh_thread.daemon = True
+                    refresh_thread.start()
             else:
                 # 冷启动：受控最大 4 并发线程获取真实状态，杜绝单核机器瞬时高负载
                 installed_items = [item for item in info if item.get('setup', False) and item.get('display_status', True)]
@@ -2492,14 +2496,11 @@ class plugin(object):
                 for x in info:
                     if not x['setup']:
                         continue
-                    data = self.run(x['name'], 'status', x['setup_version'])
+                    # 复用 checkStatusReal（优先走 checkStatusQuick 零 fork 探活）
                     k = x['name']
                     if 'coexist' in x and x['coexist']:
                         k = x['title']
-                    if data[0].strip() == 'start':
-                        status_data[k] = True
-                    else:
-                        status_data[k] = False
+                    status_data[k] = bool(self.checkStatusReal(x))
                 
                 self.__plugin_status_data = status_data
                 thisdb.setOption(self.__plugin_status_cachekey, json.dumps(self.__plugin_status_data))
@@ -2823,7 +2824,7 @@ class plugin(object):
         except Exception as _e:
             yf.removeDir(tmp_path)
             return yf.returnData(False, 'plugin.py_msg_311637')
-        protectPlist = ('openresty', 'mysql', 'php', 'redis', 'memcached'
+        protectPlist = ('openresty', 'mysql', 'php', 'redis', 'memcached',
                         'mongodb', 'swap', 'gogs', 'pureftp')
         if data['name'] in protectPlist:
             return yf.returnData(False, 'plugin.py_msg_7e5f20')
@@ -2834,6 +2835,11 @@ class plugin(object):
         # 彻底堵住 "plugin_name/tmp_path 拼进 shell" 的命令注入与目录穿越。
         if not _valid_plugin_name(plugin_name):
             return yf.returnData(False, 'plugin.py_msg_2ca3e3')
+
+        protectPlist = ('openresty', 'mysql', 'php', 'redis', 'memcached',
+                        'mongodb', 'swap', 'gogs', 'pureftp')
+        if plugin_name in protectPlist:
+            return yf.returnData(False, 'plugin.py_msg_7e5f20')
 
         base_tmp = yf.getPanelDir() + '/temp'
         if not os.path.exists(tmp_path) or not _path_inside(base_tmp, tmp_path) \
@@ -3108,53 +3114,68 @@ class plugin(object):
         func = str(func).strip()
         script = str(script).strip()
 
-        # 安全标识符白名单校验
-        if not re.match(r'^[a-zA-Z0-9_\-]+$', name) or not re.match(r'^[a-zA-Z0-9_]+$', script) or not re.match(r'^[a-zA-Z0-9_]+$', func):
+        # 安全标识符白名单校验（禁止以 _ 开头调用私有/魔术属性，且防末尾换行符绕过）
+        if ('\n' in name or '\r' in name or '\n' in script or '\r' in script or '\n' in func or '\r' in func
+                or not re.match(r'^[a-zA-Z0-9_\-]+$', name)
+                or not re.match(r'^[a-zA-Z0-9_]+$', script)
+                or not re.match(r'^[a-zA-Z0-9_]+$', func)
+                or func.startswith('_')
+                or script.startswith('_')):
             return (False, "非法的调用参数!")
 
-        package = self.__plugin_dir + '/' + name
-        if not os.path.exists(package):
+        package = os.path.realpath(os.path.join(self.__plugin_dir, name))
+        plugin_root = os.path.realpath(self.__plugin_dir)
+        if not (package == plugin_root or package.startswith(plugin_root + os.sep)):
+            return (False, "非法的调用参数!")
+        if not os.path.isdir(package):
             return (False, "插件不存在!")
 
-        # 线程安全维护 sys.path
+        script_file = os.path.join(package, f"{script}.py")
+        if not os.path.isfile(script_file):
+            alt_file = os.path.join(package, f"{name}.py")
+            if script == 'index' and os.path.isfile(alt_file):
+                script_file = alt_file
+            else:
+                return (False, f"插件脚本 {script}.py 不存在!")
+
+        script_real = os.path.realpath(script_file)
+        if not script_real.startswith(package + os.sep):
+            return (False, "非法的脚本路径!")
+
+        # 线程安全维护 sys.path（供插件内部相对导入同目录辅助模块）
         if package not in sys.path:
             with _PLUGIN_MODULE_LOCK:
                 if package not in sys.path:
                     sys.path.insert(0, package)
-
-        script_file = os.path.join(package, f"{script}.py")
-        if not os.path.exists(script_file):
-            alt_file = os.path.join(package, f"{name}.py")
-            if os.path.exists(alt_file):
-                script_file = alt_file
 
         if yf.isDebugMode():
             yf.writeFileLog('callback safe reflection: ' + str(script) + ' ' + str(func) + ' ' + str(args))
 
         data = None
         try:
-            import importlib
-            # 线程安全加载或复用模块，杜绝多线程并发 del sys.modules 导致的 KeyError 竞态
+            import importlib.util
+            # 按插件+脚本构造独立模块名，彻底隔离 sys.modules，防止命中 os/subprocess 等标准库及跨插件 index 串台
+            mod_key = f"yf_plugin_cb_{name.replace('-', '_')}_{script}"
             with _PLUGIN_MODULE_LOCK:
-                if script in sys.modules:
-                    mod = sys.modules[script]
-                    if os.path.exists(script_file):
-                        cur_mtime = os.path.getmtime(script_file)
-                        last_mtime = _PLUGIN_MODULE_MTIME.get((name, script), 0)
-                        if cur_mtime > last_mtime:
-                            try:
-                                mod = importlib.reload(mod)
-                                _PLUGIN_MODULE_MTIME[(name, script)] = cur_mtime
-                            except Exception as _e:
-                                _log.debug('[plugin] 热重载插件模块失败: %s -> %s', name, _e)
+                cur_mtime = os.path.getmtime(script_real)
+                last_mtime = _PLUGIN_MODULE_MTIME.get((name, script), 0)
+                need_load = (mod_key not in sys.modules) or (cur_mtime > last_mtime)
+                if need_load:
+                    spec = importlib.util.spec_from_file_location(mod_key, script_real)
+                    if spec is None or spec.loader is None:
+                        return (False, f"无法加载插件脚本 {script}.py!")
+                    mod = importlib.util.module_from_spec(spec)
+                    sys.modules[mod_key] = mod
+                    spec.loader.exec_module(mod)
+                    _PLUGIN_MODULE_MTIME[(name, script)] = cur_mtime
                 else:
-                    mod = importlib.import_module(script)
-                    if os.path.exists(script_file):
-                        _PLUGIN_MODULE_MTIME[(name, script)] = os.path.getmtime(script_file)
+                    mod = sys.modules[mod_key]
 
             if not hasattr(mod, func):
                 return (False, f"方法 {func} 不存在!")
             target_func = getattr(mod, func)
+            if not callable(target_func):
+                return (False, f"目标 {func} 不可调用!")
 
             if args:
                 try:

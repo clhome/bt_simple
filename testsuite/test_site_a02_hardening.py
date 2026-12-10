@@ -245,7 +245,10 @@ class AddSiteValidationTest(unittest.TestCase):
         self.assertIn('yf.checkWebConfig()', src)
         # 校验失败必须回滚 DB 与配置，而不是留一个坏的 vhost
         self.assertIn('thisdb.deleteSitesById(site_id)', src)
-        self.assertIn('yf.deleteFile(self.getHostConf(self.siteName))', src)
+        self.assertTrue(
+            'yf.deleteFile(self.getHostConf(site_name))' in src
+            or 'yf.deleteFile(self.getHostConf(self.siteName))' in src,
+            'add() 配置校验失败时未清理刚生成的 vhost 配置')
 
     def test_02_set_php_version_validates_and_rolls_back(self):
         src = _func_src(SITE_UTILS, 'setPhpVersion', cls='sites')

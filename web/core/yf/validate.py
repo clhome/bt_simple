@@ -63,7 +63,7 @@ def safeIdentifier(value):
     这些值来自用户入参（`args['name']`/`args['db_name']`/`deleteSlave` 的 `sign`）或
     服务器回显（`SHOW SLAVE STATUS` 的 `Channel_Name`），都不得裸拼进 SQL 文本。
     """
-    if not isinstance(value, str) or not _IDENTIFIER_RE.match(value):
+    if not isinstance(value, str) or not _IDENTIFIER_RE.fullmatch(value):
         return ''
     return value
 
@@ -94,11 +94,11 @@ def safeReplicationCmd(cmd):
 
 def dbSafeCheckArgs(db_name=None, sign_val=None, username=None):
     """库名/同步标识/用户名白名单（None 表示「不校验该项」，与旧签名一致）。"""
-    if db_name is not None and not _DB_NAME_RE.match(str(db_name)):
+    if db_name is not None and not _DB_NAME_RE.fullmatch(str(db_name)):
         return False
-    if sign_val is not None and not _SIGN_RE.match(str(sign_val)):
+    if sign_val is not None and not _SIGN_RE.fullmatch(str(sign_val)):
         return False
-    if username is not None and not _DB_NAME_RE.match(str(username)):
+    if username is not None and not _DB_NAME_RE.fullmatch(str(username)):
         return False
     return True
 
@@ -145,7 +145,7 @@ def safeSyncPort(port):
 
 def safeSyncUser(user):
     """主从同步账号用户名白名单；非法返回 ''。"""
-    if not isinstance(user, str) or not _SYNC_USER_RE.match(user):
+    if not isinstance(user, str) or not _SYNC_USER_RE.fullmatch(user):
         return ''
     return user
 

@@ -839,7 +839,7 @@ def install_pg_driver(args=None, **kwargs):
                 "--trusted-host", "mirrors.aliyun.com"
             ]
             try:
-                chk = subprocess.run([sys.executable, "-m", "pip", "install", "--help"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                chk = subprocess.run([sys.executable, "-m", "pip", "install", "--help"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=30)
                 if "break-system-packages" in (chk.stdout or "") or "break-system-packages" in (chk.stderr or ""):
                     cmd.append("--break-system-packages")
             except Exception as _e:

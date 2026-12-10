@@ -72,37 +72,48 @@ function recycleBin(type){
                         </td>\
                     </tr>';
                 }
+                var _rcEscHtml = function(s) {
+                    return String(s == null ? '' : s)
+                        .replace(/&/g, '&amp;')
+                        .replace(/</g, '&lt;')
+                        .replace(/>/g, '&gt;')
+                        .replace(/"/g, '&quot;')
+                        .replace(/'/g, '&#39;');
+                };
+                var _rcEscJsAttr = function(s) {
+                    return _rcEscHtml(String(s == null ? '' : s).replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+                };
                 for(var i=0;i<rdata.files.length;i++){
                     if(rdata.files[i].name.indexOf('BTDB_') != -1){
-                        var shortwebname = rdata.files[i].name.replace(/'/,"\\'");
-                        var shortpath = rdata.files[i].dname;
+                        var shortwebname = String(rdata.files[i].name || '');
+                        var shortpath = String(rdata.files[i].dname || '');
                         if(shortwebname.length > 20) shortwebname = shortwebname.substring(0, 20) + "...";
                         if(shortpath.length > 20) shortpath = shortpath.substring(0, 20) + "...";
                         body += '<tr>\
-                            <td><span class="ico ico-'+(getExtName(rdata.files[i].name))+'"></span><span class="tname" title="'+rdata.files[i].name+'">'+shortwebname.replace('BTDB_','')+'</span></td>\
-                            <td><span title="'+rdata.files[i].dname+'">mysql://'+shortpath.replace('BTDB_','')+'</span></td>\
+                            <td><span class="ico ico-'+_rcEscHtml(getExtName(rdata.files[i].name))+'"></span><span class="tname" title="'+_rcEscHtml(rdata.files[i].name)+'">'+_rcEscHtml(shortwebname.replace('BTDB_',''))+'</span></td>\
+                            <td><span title="'+_rcEscHtml(rdata.files[i].dname)+'">mysql://'+_rcEscHtml(shortpath.replace('BTDB_',''))+'</span></td>\
                             <td>-</td>\
-                            <td>'+getLocalTime(rdata.files[i].time)+'</td>\
+                            <td>'+_rcEscHtml(getLocalTime(rdata.files[i].time))+'</td>\
                             <td style="text-align: right;">\
-                                <a class="btlink" href="javascript:;" onclick="reRecycleBin(\'' + rdata.files[i].rname.replace(/'/,"\\'") + '\',this)">'+lan.files.recycle_bin_re+'</a>\
-                                 | <a class="btlink" href="javascript:;" onclick="delRecycleBin(\'' + rdata.files[i].rname.replace(/'/,"\\'") + '\',this)">'+lan.files.recycle_bin_del+'</a>\
+                                <a class="btlink" href="javascript:;" onclick="reRecycleBin(\'' + _rcEscJsAttr(rdata.files[i].rname) + '\',this)">'+lan.files.recycle_bin_re+'</a>\
+                                 | <a class="btlink" href="javascript:;" onclick="delRecycleBin(\'' + _rcEscJsAttr(rdata.files[i].rname) + '\',this)">'+lan.files.recycle_bin_del+'</a>\
                             </td>\
                         </tr>';
                             
                         continue;
                     }
-                    var shortwebname = rdata.files[i].name.replace(/'/,"\\'");
-                    var shortpath = rdata.files[i].dname;
+                    var shortwebname = String(rdata.files[i].name || '');
+                    var shortpath = String(rdata.files[i].dname || '');
                     if(shortwebname.length > 20) shortwebname = shortwebname.substring(0, 20) + "...";
                     if(shortpath.length > 20) shortpath = shortpath.substring(0, 20) + "...";
                     body += '<tr>\
-                                <td><span class="ico ico-'+(getExtName(rdata.files[i].name))+'"></span><span class="tname" title="'+rdata.files[i].name+'">'+shortwebname+'</span></td>\
-                                <td><span title="'+rdata.files[i].dname+'">'+shortpath+'</span></td>\
-                                <td>'+toSize(rdata.files[i].size)+'</td>\
-                                <td>'+getLocalTime(rdata.files[i].time)+'</td>\
+                                <td><span class="ico ico-'+_rcEscHtml(getExtName(rdata.files[i].name))+'"></span><span class="tname" title="'+_rcEscHtml(rdata.files[i].name)+'">'+_rcEscHtml(shortwebname)+'</span></td>\
+                                <td><span title="'+_rcEscHtml(rdata.files[i].dname)+'">'+_rcEscHtml(shortpath)+'</span></td>\
+                                <td>'+_rcEscHtml(toSize(rdata.files[i].size))+'</td>\
+                                <td>'+_rcEscHtml(getLocalTime(rdata.files[i].time))+'</td>\
                                 <td style="text-align: right;">\
-                                    <a class="btlink" href="javascript:;" onclick="reRecycleBin(\'' + rdata.files[i].rname.replace(/'/,"\\'") + '\',this)">'+lan.files.recycle_bin_re+'</a>\
-                                     | <a class="btlink" href="javascript:;" onclick="delRecycleBin(\'' + rdata.files[i].rname.replace(/'/,"\\'") + '\',this)">'+lan.files.recycle_bin_del+'</a>\
+                                    <a class="btlink" href="javascript:;" onclick="reRecycleBin(\'' + _rcEscJsAttr(rdata.files[i].rname) + '\',this)">'+lan.files.recycle_bin_re+'</a>\
+                                     | <a class="btlink" href="javascript:;" onclick="delRecycleBin(\'' + _rcEscJsAttr(rdata.files[i].rname) + '\',this)">'+lan.files.recycle_bin_del+'</a>\
                                 </td>\
                             </tr>'
                 }
@@ -110,19 +121,25 @@ function recycleBin(type){
                 return;
                 break;
             case 2:
+                var _rcEscHtml2 = function(s) {
+                    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+                };
+                var _rcEscJsAttr2 = function(s) {
+                    return _rcEscHtml2(String(s == null ? '' : s).replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+                };
                 for(var i=0;i<rdata.dirs.length;i++){
-                    var shortwebname = rdata.dirs[i].name.replace(/'/,"\\'");
-                    var shortpath = rdata.dirs[i].dname;
+                    var shortwebname = String(rdata.dirs[i].name || '');
+                    var shortpath = String(rdata.dirs[i].dname || '');
                     if(shortwebname.length > 20) shortwebname = shortwebname.substring(0, 20) + "...";
                     if(shortpath.length > 20) shortpath = shortpath.substring(0, 20) + "...";
                     body += '<tr>\
-                        <td><span class=\'ico ico-folder\'></span><span class="tname" title="'+rdata.dirs[i].name+'">'+shortwebname+'</span></td>\
-                        <td><span title="'+rdata.dirs[i].dname+'">'+shortpath+'</span></td>\
-                        <td>'+toSize(rdata.dirs[i].size)+'</td>\
-                        <td>'+getLocalTime(rdata.dirs[i].time)+'</td>\
+                        <td><span class=\'ico ico-folder\'></span><span class="tname" title="'+_rcEscHtml2(rdata.dirs[i].name)+'">'+_rcEscHtml2(shortwebname)+'</span></td>\
+                        <td><span title="'+_rcEscHtml2(rdata.dirs[i].dname)+'">'+_rcEscHtml2(shortpath)+'</span></td>\
+                        <td>'+_rcEscHtml2(toSize(rdata.dirs[i].size))+'</td>\
+                        <td>'+_rcEscHtml2(getLocalTime(rdata.dirs[i].time))+'</td>\
                         <td style="text-align: right;">\
-                            <a class="btlink" href="javascript:;" onclick="reRecycleBin(\'' + rdata.dirs[i].rname.replace(/'/,"\\'") + '\',this)">'+lan.files.recycle_bin_re+'</a>\
-                             | <a class="btlink" href="javascript:;" onclick="delRecycleBin(\'' + rdata.dirs[i].rname.replace(/'/,"\\'") + '\',this)">'+lan.files.recycle_bin_del+'</a>\
+                            <a class="btlink" href="javascript:;" onclick="reRecycleBin(\'' + _rcEscJsAttr2(rdata.dirs[i].rname) + '\',this)">'+lan.files.recycle_bin_re+'</a>\
+                             | <a class="btlink" href="javascript:;" onclick="delRecycleBin(\'' + _rcEscJsAttr2(rdata.dirs[i].rname) + '\',this)">'+lan.files.recycle_bin_del+'</a>\
                         </td>\
                     </tr>'
                 }
@@ -130,20 +147,26 @@ function recycleBin(type){
                 return;
                 break;
             case 3:
+                var _rcEscHtml3 = function(s) {
+                    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+                };
+                var _rcEscJsAttr3 = function(s) {
+                    return _rcEscHtml3(String(s == null ? '' : s).replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+                };
                 for(var i=0;i<rdata.files.length;i++){
                     if(rdata.files[i].name.indexOf('BTDB_') != -1) continue;
-                    var shortwebname = rdata.files[i].name.replace(/'/,"\\'");
-                    var shortpath = rdata.files[i].dname;
+                    var shortwebname = String(rdata.files[i].name || '');
+                    var shortpath = String(rdata.files[i].dname || '');
                     if(shortwebname.length > 20) shortwebname = shortwebname.substring(0, 20) + "...";
                     if(shortpath.length > 20) shortpath = shortpath.substring(0, 20) + "...";
                     body += '<tr>\
-                        <td><span class="ico ico-'+(getExtName(rdata.files[i].name))+'"></span><span class="tname" title="'+rdata.files[i].name+'">'+shortwebname+'</span></td>\
-                        <td><span title="'+rdata.files[i].dname+'">'+shortpath+'</span></td>\
-                        <td>'+toSize(rdata.files[i].size)+'</td>\
-                        <td>'+getLocalTime(rdata.files[i].time)+'</td>\
+                        <td><span class="ico ico-'+_rcEscHtml3(getExtName(rdata.files[i].name))+'"></span><span class="tname" title="'+_rcEscHtml3(rdata.files[i].name)+'">'+_rcEscHtml3(shortwebname)+'</span></td>\
+                        <td><span title="'+_rcEscHtml3(rdata.files[i].dname)+'">'+_rcEscHtml3(shortpath)+'</span></td>\
+                        <td>'+_rcEscHtml3(toSize(rdata.files[i].size))+'</td>\
+                        <td>'+_rcEscHtml3(getLocalTime(rdata.files[i].time))+'</td>\
                         <td style="text-align: right;">\
-                            <a class="btlink" href="javascript:;" onclick="reRecycleBin(\'' + rdata.files[i].rname.replace(/'/,"\\'") + '\',this)">'+lan.files.recycle_bin_re+'</a>\
-                             | <a class="btlink" href="javascript:;" onclick="delRecycleBin(\'' + rdata.files[i].rname.replace(/'/,"\\'") + '\',this)">'+lan.files.recycle_bin_del+'</a>\
+                            <a class="btlink" href="javascript:;" onclick="reRecycleBin(\'' + _rcEscJsAttr3(rdata.files[i].rname) + '\',this)">'+lan.files.recycle_bin_re+'</a>\
+                             | <a class="btlink" href="javascript:;" onclick="delRecycleBin(\'' + _rcEscJsAttr3(rdata.files[i].rname) + '\',this)">'+lan.files.recycle_bin_del+'</a>\
                         </td>\
                     </tr>';
                 }
@@ -151,20 +174,26 @@ function recycleBin(type){
                 return;
                 break;
             case 4:
+                var _rcEscHtml4 = function(s) {
+                    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+                };
+                var _rcEscJsAttr4 = function(s) {
+                    return _rcEscHtml4(String(s == null ? '' : s).replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+                };
                 for(var i=0;i<rdata.files.length;i++){
                     if(reisImage(getFileName(rdata.files[i].name))){
-                        var shortwebname = rdata.files[i].name.replace(/'/,"\\'");
-                        var shortpath = rdata.files[i].dname;
+                        var shortwebname = String(rdata.files[i].name || '');
+                        var shortpath = String(rdata.files[i].dname || '');
                         if(shortwebname.length > 20) shortwebname = shortwebname.substring(0, 20) + "...";
                         if(shortpath.length > 20) shortpath = shortpath.substring(0, 20) + "...";
                         body += '<tr>\
-                            <td><span class="ico ico-'+(getExtName(rdata.files[i].name))+'"></span><span class="tname" title="'+rdata.files[i].name+'">'+shortwebname+'</span></td>\
-                            <td><span title="'+rdata.files[i].dname+'">'+shortpath+'</span></td>\
-                            <td>'+toSize(rdata.files[i].size)+'</td>\
-                            <td>'+getLocalTime(rdata.files[i].time)+'</td>\
+                            <td><span class="ico ico-'+_rcEscHtml4(getExtName(rdata.files[i].name))+'"></span><span class="tname" title="'+_rcEscHtml4(rdata.files[i].name)+'">'+_rcEscHtml4(shortwebname)+'</span></td>\
+                            <td><span title="'+_rcEscHtml4(rdata.files[i].dname)+'">'+_rcEscHtml4(shortpath)+'</span></td>\
+                            <td>'+_rcEscHtml4(toSize(rdata.files[i].size))+'</td>\
+                            <td>'+_rcEscHtml4(getLocalTime(rdata.files[i].time))+'</td>\
                             <td style="text-align: right;">\
-                                <a class="btlink" href="javascript:;" onclick="reRecycleBin(\'' + rdata.files[i].rname.replace(/'/,"\\'") + '\',this)">'+lan.files.recycle_bin_re+'</a>\
-                                 | <a class="btlink" href="javascript:;" onclick="delRecycleBin(\'' + rdata.files[i].rname.replace(/'/,"\\'") + '\',this)">'+lan.files.recycle_bin_del+'</a>\
+                                <a class="btlink" href="javascript:;" onclick="reRecycleBin(\'' + _rcEscJsAttr4(rdata.files[i].rname) + '\',this)">'+lan.files.recycle_bin_re+'</a>\
+                                 | <a class="btlink" href="javascript:;" onclick="delRecycleBin(\'' + _rcEscJsAttr4(rdata.files[i].rname) + '\',this)">'+lan.files.recycle_bin_del+'</a>\
                             </td>\
                         </tr>';
                     }
@@ -173,21 +202,27 @@ function recycleBin(type){
                 return;
                 break;
             case 5:
+                var _rcEscHtml5 = function(s) {
+                    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+                };
+                var _rcEscJsAttr5 = function(s) {
+                    return _rcEscHtml5(String(s == null ? '' : s).replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+                };
                 for(var i=0;i<rdata.files.length;i++){
                     if(rdata.files[i].name.indexOf('BTDB_') != -1) continue;
                     if(!(reisImage(getFileName(rdata.files[i].name)))){
-                        var shortwebname = rdata.files[i].name.replace(/'/,"\\'");
-                        var shortpath = rdata.files[i].dname;
+                        var shortwebname = String(rdata.files[i].name || '');
+                        var shortpath = String(rdata.files[i].dname || '');
                         if(shortwebname.length > 20) shortwebname = shortwebname.substring(0, 20) + "...";
                         if(shortpath.length > 20) shortpath = shortpath.substring(0, 20) + "...";
                         body += '<tr>\
-                                <td><span class="ico ico-'+(getExtName(rdata.files[i].name))+'"></span><span class="tname" title="'+rdata.files[i].name+'">'+shortwebname+'</span></td>\
-                                <td><span title="'+rdata.files[i].dname+'">'+shortpath+'</span></td>\
-                                <td>'+toSize(rdata.files[i].size)+'</td>\
-                                <td>'+getLocalTime(rdata.files[i].time)+'</td>\
+                                <td><span class="ico ico-'+_rcEscHtml5(getExtName(rdata.files[i].name))+'"></span><span class="tname" title="'+_rcEscHtml5(rdata.files[i].name)+'">'+_rcEscHtml5(shortwebname)+'</span></td>\
+                                <td><span title="'+_rcEscHtml5(rdata.files[i].dname)+'">'+_rcEscHtml5(shortpath)+'</span></td>\
+                                <td>'+_rcEscHtml5(toSize(rdata.files[i].size))+'</td>\
+                                <td>'+_rcEscHtml5(getLocalTime(rdata.files[i].time))+'</td>\
                                 <td style="text-align: right;">\
-                                    <a class="btlink" href="javascript:;" onclick="reRecycleBin(\'' + rdata.files[i].rname.replace(/'/,"\\'") + '\',this)">'+lan.files.recycle_bin_re+'</a>\
-                                     | <a class="btlink" href="javascript:;" onclick="delRecycleBin(\'' + rdata.files[i].rname.replace(/'/,"\\'") + '\',this)">'+lan.files.recycle_bin_del+'</a>\
+                                    <a class="btlink" href="javascript:;" onclick="reRecycleBin(\'' + _rcEscJsAttr5(rdata.files[i].rname) + '\',this)">'+lan.files.recycle_bin_re+'</a>\
+                                     | <a class="btlink" href="javascript:;" onclick="delRecycleBin(\'' + _rcEscJsAttr5(rdata.files[i].rname) + '\',this)">'+lan.files.recycle_bin_del+'</a>\
                                 </td>\
                             </tr>'
                     }

@@ -35,21 +35,33 @@ def getTaskPage(page=1,size=10):
 def removeTaskRecursion(pid):
     try:
         pid = int(pid)
-        if pid <= 1:
+        if pid <= 1 or pid == os.getpid():
             return 'ok'
         if os.name != 'nt':
             import signal
             try:
-                os.killpg(os.getpgid(pid), signal.SIGTERM)
-                time.sleep(0.1)
-                os.killpg(os.getpgid(pid), signal.SIGKILL)
+                pgid = os.getpgid(pid)
+                my_pgid = os.getpgrp()
+                # 仅当目标 PID 是独立进程组组长且非面板自身进程组时才整组强杀，防误杀面板
+                if pgid == pid and pgid != my_pgid:
+                    os.killpg(pgid, signal.SIGTERM)
+                    time.sleep(0.1)
+                    try:
+                        os.killpg(pgid, signal.SIGKILL)
+                    except ProcessLookupError as _e:
+                        _log.debug('[task] 进程组 %s 已退出: %s', pgid, _e)
+                else:
+                    os.kill(pid, signal.SIGTERM)
+                    time.sleep(0.1)
+                    try:
+                        os.kill(pid, signal.SIGKILL)
+                    except ProcessLookupError as _e:
+                        _log.debug('[task] 进程 %s 已退出: %s', pid, _e)
+                return 'ok'
+            except ProcessLookupError:
                 return 'ok'
             except Exception as _e:
                 yf.writeFileLog('[task] 强杀进程 %s 失败: %s' % (pid, _e))
-            cmd = "ps -ef|grep %s | grep -v grep |sed -n '2,1p' | awk '{print $2}'" % pid
-            sub_pid = yf.execShell(cmd)[0].strip()
-            if sub_pid and sub_pid != str(pid):
-                removeTaskRecursion(sub_pid)
             yf.safeExecShell(['kill', '-9', str(pid)])
             return str(pid)
         else:

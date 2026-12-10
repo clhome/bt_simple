@@ -234,13 +234,12 @@ def getFileMd5(filename):
         return False
 
     myhash = hashlib.md5()  # nosec B324  # 文件校验和，非安全用途（Python<3.9 无 usedforsecurity 参数）
-    f = open(filename, 'rb')
-    while True:
-        b = f.read(8096)
-        if not b:
-            break
-        myhash.update(b)
-    f.close()
+    with open(filename, 'rb') as f:
+        while True:
+            b = f.read(8096)
+            if not b:
+                break
+            myhash.update(b)
     return myhash.hexdigest()
 
 

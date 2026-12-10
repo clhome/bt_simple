@@ -128,16 +128,21 @@ yf_stop_task()
     fi
 
     echo -e "stopping yf-tasks... \c";
-    panel_task=$(ps aux | grep 'panel_task.py'|grep -v grep|awk '{print $2}')
+    panel_task=$(ps aux | grep 'panel_task.py' | grep -v grep | awk '{print $2}')
     for p in $panel_task
     do
-        kill -9 $p  > /dev/null 2>&1
+        kill -15 "$p" > /dev/null 2>&1
     done
-
-    zzpids=$(ps -A -o stat,ppid,pid,cmd | grep -e '^[Zz]' | awk '{print $2}')
-    for p in $zzpids
+    # 给后台任务最多 5 秒优雅退出窗口，超时再强杀（不再误杀全系统僵尸父进程）
+    for _i in 1 2 3 4 5; do
+        _left=$(ps aux | grep 'panel_task.py' | grep -v grep | awk '{print $2}')
+        [ -z "$_left" ] && break
+        sleep 1
+    done
+    panel_task=$(ps aux | grep 'panel_task.py' | grep -v grep | awk '{print $2}')
+    for p in $panel_task
     do
-        kill -9 $p > /dev/null 2>&1
+        kill -9 "$p" > /dev/null 2>&1
     done
     echo -e "\033[32mdone\033[0m"
 }
@@ -146,22 +151,32 @@ yf_stop_panel()
 {
     echo -e "stopping yf-panel... \c";
     pidfile=${PANEL_DIR}/logs/panel.pid
-    if [ -f $pidfile ];then
-        pid=`cat $pidfile`
-        kill -9 $pid > /dev/null 2>&1
-        rm -f $pidfile
+    if [ -f "$pidfile" ];then
+        pid=$(cat "$pidfile" 2>/dev/null)
+        if [ -n "$pid" ] && kill -0 "$pid" > /dev/null 2>&1; then
+            # 校验 /proc/<pid>/cmdline 确属面板 gunicorn 进程，防止 PID 复用误杀
+            if [ ! -r "/proc/${pid}/cmdline" ] || tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null | grep -q 'gunicorn'; then
+                kill -15 "$pid" > /dev/null 2>&1
+                for _i in 1 2 3 4 5; do
+                    kill -0 "$pid" > /dev/null 2>&1 || break
+                    sleep 1
+                done
+                kill -9 "$pid" > /dev/null 2>&1
+            fi
+        fi
+        rm -f "$pidfile"
     fi
 
-    APP_LIST=`ps aux|grep 'gunicorn -c setting.py app:app'|grep -v grep|awk '{print $2}'`
+    APP_LIST=$(ps aux | grep 'gunicorn -c setting.py app:app' | grep -v grep | awk '{print $2}')
     for p in $APP_LIST
     do
-        kill -9 $p > /dev/null 2>&1
+        kill -15 "$p" > /dev/null 2>&1
     done
-
-    APP_LIST=`ps -ef|grep app:app |grep -v grep|awk '{print $2}'`
-    for i in $APP_LIST
+    sleep 1
+    APP_LIST=$(ps aux | grep 'gunicorn -c setting.py app:app' | grep -v grep | awk '{print $2}')
+    for p in $APP_LIST
     do
-        kill -9 $i > /dev/null 2>&1
+        kill -9 "$p" > /dev/null 2>&1
     done
     echo -e "\033[32mdone\033[0m"
 }

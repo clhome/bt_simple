@@ -218,23 +218,33 @@ def getOsID():
     return data[0].strip()
 
 
+_CPU_TYPE_CACHE = None
+
+
 def getCpuType():
+    global _CPU_TYPE_CACHE
+    if _CPU_TYPE_CACHE is not None:
+        return _CPU_TYPE_CACHE
     cpuType = ''
     if isAppleSystem():
         cmd = "system_profiler SPHardwareDataType | grep 'Processor Name' | awk -F ':' '{print $2}'"
         cpuinfo = execShell(cmd)
-        return cpuinfo[0].strip()
+        _CPU_TYPE_CACHE = cpuinfo[0].strip()
+        return _CPU_TYPE_CACHE
 
     current_os = getOs()
     if current_os.startswith('freebsd'):
         cmd = "sysctl -a | egrep -i 'hw.model' | awk -F ':' '{print $2}'"
         cpuinfo = execShell(cmd)
-        return cpuinfo[0].strip()
+        _CPU_TYPE_CACHE = cpuinfo[0].strip()
+        return _CPU_TYPE_CACHE
 
     # 取CPU类型
     if not os.path.exists('/proc/cpuinfo'):
-        return 'Intel/AMD CPU'
-    cpuinfo = open('/proc/cpuinfo', 'r').read()
+        _CPU_TYPE_CACHE = 'Intel/AMD CPU'
+        return _CPU_TYPE_CACHE
+    with open('/proc/cpuinfo', 'r', encoding='utf-8', errors='ignore') as _f:
+        cpuinfo = _f.read()
     rep = "model\\s+name\\s+:\\s+(.+)"
     tmp = re.search(rep, cpuinfo, re.I)
     if tmp:
@@ -245,6 +255,7 @@ def getCpuType():
         tmp = re.search(rep, cpuinfo, re.I)
         if tmp:
             cpuType = tmp.groups()[0]
+    _CPU_TYPE_CACHE = cpuType
     return cpuType
 
 

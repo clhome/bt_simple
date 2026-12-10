@@ -313,26 +313,22 @@ def requestCheck():
     if admin_close == 'yes':
         if not request.path.startswith('/close'):
             return redirect('/close')
-    # 自定义basic auth认证
+    # 自定义basic auth认证（注意：未开启或命中豁免路径时只跳过 Basic Auth，不能提前 return 绕过下方 CSRF 校验）
     if app.config['BASIC_AUTH_OPEN']:
         basic_auth = getRequestCheckOption('basic_auth', is_json=True, default={'open':False})
-        if not basic_auth['open']:
-            return
+        if basic_auth['open'] and request.path not in ['/download', '/hook', '/down']:
+            auth = request.authorization
+            if not auth:
+                return sendAuthenticated()
 
-        auth = request.authorization
-        if request.path in ['/download', '/hook', '/down']:
-            return
-        if not auth:
-            return sendAuthenticated()
-
-        salt = basic_auth['salt']
-        # 口令以 bcrypt 存储；老安装的 MD5 存量值由 checkPwdCompat 兼容比对
-        basic_user_ok = yf.checkPwdCompat(auth.username.strip() + salt,
-                                          basic_auth.get('basic_user', ''))
-        basic_pwd_ok = yf.checkPwdCompat(auth.password.strip() + salt,
-                                         basic_auth.get('basic_pwd', ''))
-        if not (basic_user_ok and basic_pwd_ok):
-            return sendAuthenticated()
+            salt = basic_auth['salt']
+            # 口令以 bcrypt 存储；老安装的 MD5 存量值由 checkPwdCompat 兼容比对
+            basic_user_ok = yf.checkPwdCompat(auth.username.strip() + salt,
+                                              basic_auth.get('basic_user', ''))
+            basic_pwd_ok = yf.checkPwdCompat(auth.password.strip() + salt,
+                                             basic_auth.get('basic_pwd', ''))
+            if not (basic_user_ok and basic_pwd_ok):
+                return sendAuthenticated()
 
     # CSRF 防护：Referer/Origin 校验 + 双提交 Token（两者满足其一即可）
     # 判定逻辑集中在 core/security.py（纯函数，有真值表单测）
@@ -627,6 +623,18 @@ def webssh(data):
     return
 
 
+@socketio.on('disconnect')
+def on_socketio_disconnect():
+    try:
+        sid = getattr(request, 'sid', None)
+        if sid:
+            import utils.ssh.ssh_terminal as ssh_terminal
+            if hasattr(ssh_terminal.ssh_terminal, '_instance'):
+                ssh_terminal.ssh_terminal._instance.closeSession(sid)
+    except Exception as _e:
+        _log.debug('[socketio] disconnect 清理 SSH 会话失败: %s', _e)
+
+
 # File logging
 logger = logging.getLogger('werkzeug')
 logger.setLevel(config.CONSOLE_LOG_LEVEL)
@@ -654,14 +662,15 @@ try:
 except Exception as e:
     _log.debug('资源画像采集失败: %s', e)
 
-# i18n 红线自检：译文含 HTML 时仅告警，绝不阻断启动（面板必须能起来）。
-# CI / 测试侧使用 core.i18n.assert_no_html_in_translations(raise_on_error=True) 阻断构建。
-try:
-    from core.i18n import warn_if_html_in_translations
-    _i18n_html_errors = warn_if_html_in_translations(app.logger)
-    if _i18n_html_errors:
-        app.logger.warning('i18n HTML red-line violations: %d (see above)',
-                           len(_i18n_html_errors))
-except Exception as e:
-    _log.debug('i18n HTML 红线自检失败: %s', e)
+# i18n 红线自检：仅在调试模式或显式开启 YF_CHECK_I18N_ON_STARTUP=1 时运行，
+# 避免生产启动时全量加载 6 语种 JSON 占用 15~25MB 常驻内存（CI/测试侧仍强制阻断构建）。
+if config.DEBUG or os.environ.get('YF_CHECK_I18N_ON_STARTUP') == '1':
+    try:
+        from core.i18n import warn_if_html_in_translations
+        _i18n_html_errors = warn_if_html_in_translations(app.logger)
+        if _i18n_html_errors:
+            app.logger.warning('i18n HTML red-line violations: %d (see above)',
+                               len(_i18n_html_errors))
+    except Exception as e:
+        _log.debug('i18n HTML 红线自检失败: %s', e)
 app.logger.debug("Python syspath: %s", sys.path)

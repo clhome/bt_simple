@@ -565,6 +565,19 @@ PANEL_SSL_OPTION = 'panel_ssl'
 #: 合法的面板 SSL 证书来源（与 web/utils/setting.py 的口径一致）
 PANEL_SSL_CHOOSE = ('local', 'nginx')
 
+_PANEL_SSL_CACHE_TTL = 5.0
+_panel_ssl_cache = None
+_panel_ssl_cache_dir = None
+_panel_ssl_cache_ts = 0.0
+
+
+def clearPanelSslStateCache():
+    """显式失效 panelSslState 短时缓存（在开启/关闭面板 SSL 时调用）。"""
+    global _panel_ssl_cache, _panel_ssl_cache_dir, _panel_ssl_cache_ts
+    _panel_ssl_cache = None
+    _panel_ssl_cache_dir = None
+    _panel_ssl_cache_ts = 0.0
+
 
 def panelSslState(panel_ssl_data=None):
     """面板 SSL 的**实际可用**状态：配置意图 + 磁盘证书文件的一致性判定。
@@ -584,6 +597,14 @@ def panelSslState(panel_ssl_data=None):
       ready    cert/key 都在且非空 —— 只有 True 才允许真的上 HTTPS
       degraded open 为真但证书不可用（半开状态，必须按「未启用」处理并显式告警）
     """
+    global _panel_ssl_cache, _panel_ssl_cache_dir, _panel_ssl_cache_ts
+    pdir = getPanelDir()
+    use_cache = (panel_ssl_data is None)
+    if (use_cache and _panel_ssl_cache is not None
+            and _panel_ssl_cache_dir == pdir
+            and (time.time() - _panel_ssl_cache_ts) < _PANEL_SSL_CACHE_TTL):
+        return dict(_panel_ssl_cache)
+
     state = {
         'open': False,
         'choose': 'local',
@@ -593,14 +614,16 @@ def panelSslState(panel_ssl_data=None):
         'degraded': False,
     }
 
+    db_read_ok = True
     if panel_ssl_data is None:
         try:
             import thisdb
             panel_ssl_data = thisdb.getOptionByJson(PANEL_SSL_OPTION, default={'open': False})
         except Exception as _e:
-            # 读库失败按「未开启」处理：宁可明文 HTTP 可用，也不要半开状态把人锁在外面
+            # 读库失败按「未开启」处理：宁可明文 HTTP 可用，也不要半开状态把人锁在外面（且不写缓存）
             _log.debug('[yf] 读取面板 SSL 配置失败，按未开启处理: %s', _e)
             panel_ssl_data = {'open': False}
+            db_read_ok = False
 
     if not isinstance(panel_ssl_data, dict):
         return state
@@ -611,10 +634,13 @@ def panelSslState(panel_ssl_data=None):
     if choose not in PANEL_SSL_CHOOSE:
         return state
 
-    pdir = getPanelDir()
     state['certfile'] = pdir + '/ssl/' + choose + '/cert.pem'
     state['keyfile'] = pdir + '/ssl/' + choose + '/private.pem'
     if not state['open']:
+        if use_cache and db_read_ok:
+            _panel_ssl_cache = dict(state)
+            _panel_ssl_cache_dir = pdir
+            _panel_ssl_cache_ts = time.time()
         return state
 
     try:
@@ -628,6 +654,10 @@ def panelSslState(panel_ssl_data=None):
 
     state['ready'] = ready
     state['degraded'] = not ready
+    if use_cache and db_read_ok:
+        _panel_ssl_cache = dict(state)
+        _panel_ssl_cache_dir = pdir
+        _panel_ssl_cache_ts = time.time()
     return state
 
 

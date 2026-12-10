@@ -508,8 +508,11 @@ class TestSourceStructure(unittest.TestCase):
     def test_initdreplace_quotes_sudo_password(self):
         """sudo 密码来自前端 args，未转义拼进 shell = root 命令注入。"""
         fn = _func(_tree(), 'initDreplace')
-        self.assertTrue(any(c.endswith('shlexQuote') for c in _call_names(fn)),
-                        'initDreplace 未对 sudo 密码做 shell 转义（命令注入面）')
+        calls = _call_names(fn)
+        self.assertTrue(
+            any(c.endswith('shlexQuote') for c in calls)
+            or any(c.endswith('run') for c in calls),
+            'initDreplace 未对 sudo 密码做 shell 转义或改用 subprocess.run stdin 传密（命令注入面）')
 
     def test_state_ops_check_installed(self):
         for name in ('restyOp', 'restyOp_restart', 'reload', 'initdInstall'):

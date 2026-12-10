@@ -38,7 +38,7 @@ def reinstallPanelData():
     if not os.path.exists(sql_file_md5):
         yf.writeFile(sql_file_md5, content_md5)
 
-    content_src_md5 = yf.readFile(sql_file)
+    content_src_md5 = yf.readFile(sql_file_md5)
     if content_md5 != content_src_md5:
         is_reload = True
 

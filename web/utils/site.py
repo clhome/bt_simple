@@ -53,6 +53,37 @@ _SITE_NAME_SHELL_RE = re.compile(r"[;|&$`()<>{}\'\"]")
 #: 域名（与 addDomain 的历史正则保持一致，另允许泛域名前缀）
 _DOMAIN_RE = re.compile(r"^([\w\-\*]{1,100}\.){1,4}([\w\-]{1,24}|[\w\-]{1,24}\.[\w\-]{1,24})$")
 
+#: Nginx 配置元字符拦截（防止配置注入 / Lua RCE）
+_NGINX_META_RE = re.compile(r'[\s;{}\'"`\\$\r\n\x00-\x1f\x7f]')
+_NGINX_EXT_RE = re.compile(r'^[a-zA-Z0-9_.-]+$')
+_NGINX_REFERER_ITEM_RE = re.compile(r'^[a-zA-Z0-9.*_:-]+$')
+_NGINX_HOST_RE = re.compile(r'^(?:\$host|\$http_host|[a-zA-Z0-9._:-]+)$')
+_NGINX_PATH_RE = re.compile(r'^[^\s;{}\'"`\r\n\x00-\x1f\x7f]+$')
+
+
+def _is_safe_nginx_url(url):
+    """严格校验写入 Nginx proxy_pass / rewrite / return 的目标 URL，防止配置注入。"""
+    if not isinstance(url, str):
+        return False
+    u = url.strip()
+    if not u or len(u) > 2048:
+        return False
+    if re.search(r'[\s;{}\'"`\r\n\x00-\x1f\x7f]', u):
+        return False
+    from urllib.parse import urlparse
+    parsed = urlparse(u)
+    if parsed.scheme not in ('http', 'https') or not parsed.netloc:
+        return False
+    return True
+
+
+def _check_web_config_if_installed():
+    """仅当 OpenResty 已安装时调用 nginx -t，未安装环境返回 True 以免影响离线/测试环境。"""
+    nginx_bin = yf.getServerDir() + '/openresty/nginx/sbin/nginx'
+    if not os.path.exists(nginx_bin):
+        return True
+    return yf.checkWebConfig()
+
 #: 站点可切换的 PHP 版本标识 —— 与各渠道生成的 `enable-php-<标识>.conf` 一一对应：
 #:
 #:   * `00`           纯静态（不发 PHP 请求）
@@ -601,57 +632,57 @@ class sites(object):
         # 不校验时 `../../x` 能把 vhost 配置写到任意路径；非法端口会生成
         # nginx -t 不过的配置，而以前 add() 不校验配置却直接报成功。
         domain = str(site_info.get('domain')).strip().split(':')[0]
-        self.siteName = safeSiteName(self.toPunycode(domain).strip())
-        if not self.siteName:
+        site_name = safeSiteName(self.toPunycode(domain).strip())
+        if not site_name:
             return yf.returnData(False, 'site.py_msg_dbd9b9')
 
         raw_path = str(path or '').replace(' ', '')
         if not raw_path or raw_path.rstrip('/') in ('', '/') or '..' in raw_path:
             return yf.returnData(False, 'site.py_msg_7c7b97')
-        self.sitePath = self.toPunycodePath(self.getPath(raw_path))
+        site_path = self.toPunycodePath(self.getPath(raw_path))
 
-        self.sitePort = str(port or '').strip().replace(' ', '')
-        if not self.sitePort.isdigit() or not yf.checkPort(self.sitePort):
+        site_port = str(port or '').strip().replace(' ', '')
+        if not site_port.isdigit() or not yf.checkPort(site_port):
             return yf.returnData(False, 'site.py_msg_68e754')
-        self.phpVersion = version
+        php_version = version
 
-        if thisdb.isSitesExist(self.siteName):
-            return yf.returnData(False, 'site.py_msg_005e3b', None, self.siteName)
+        if thisdb.isSitesExist(site_name):
+            return yf.returnData(False, 'site.py_msg_005e3b', None, site_name)
 
-        site_id = thisdb.addSites(self.siteName, self.sitePath, ps)
+        site_id = thisdb.addSites(site_name, site_path, ps)
         if site_id < 1:
             return yf.returnData(False, 'common.add_failed') 
 
-        path_existed = os.path.exists(self.sitePath)
-        self.createRootDir(self.sitePath)
-        self.nginxAddConf()
+        path_existed = os.path.exists(site_path)
+        self.createRootDir(site_path)
+        self.nginxAddConf(site_name, site_path, site_port, php_version)
 
         # 生成的配置必须能过 nginx -t：否则一旦 openresty 重启就是全站故障，
         # 而旧代码只报「添加成功」并把这个坑留给下次 reload。
         isError = yf.checkWebConfig()
         if isError != True:
-            yf.deleteFile(self.getHostConf(self.siteName))
-            yf.deleteFile(self.getRewriteConf(self.siteName))
+            yf.deleteFile(self.getHostConf(site_name))
+            yf.deleteFile(self.getRewriteConf(site_name))
             thisdb.deleteDomainBySiteId(site_id)
             thisdb.deleteSitesById(site_id)
             if not path_existed:
-                yf.removeDir(self.sitePath)
+                yf.removeDir(site_path)
             return yf.returnData(False, 'site.py_msg_error_output', None, str(isError).replace("\n", '<br>'))
 
         # 如果目录原来有.user.ini,先强制删除
-        user_ini = self.sitePath + '/.user.ini'
+        user_ini = site_path + '/.user.ini'
         if os.path.exists(user_ini):
             yf.safeExecShell(['chattr', '-i', user_ini])
             os.remove(user_ini)
             
         # 创建完成后，调用重新开启防跨站
-        self.addDirUserIni(self.sitePath, '')
+        self.addDirUserIni(site_path, '')
 
         # 主域名配置
-        thisdb.addDomain(site_id, self.siteName, self.sitePort)
+        thisdb.addDomain(site_id, site_name, site_port)
         # 添加更多域名
         for domain in site_info.get('domainlist') or []:
-            self.addDomain(site_id, self.siteName, domain)
+            self.addDomain(site_id, site_name, domain)
 
         yf.restartWeb()
 
@@ -919,17 +950,21 @@ class sites(object):
         self.runHook('site_cb', 'delete')
         return yf.returnData(True, 'site.py_msg_ebadba', None, webname)
 
-    def nginxAddConf(self):
+    def nginxAddConf(self, siteName=None, sitePath=None, sitePort=None, phpVersion=None):
+        s_name = siteName if siteName is not None else getattr(self, 'siteName', '')
+        s_path = sitePath if sitePath is not None else getattr(self, 'sitePath', '')
+        s_port = sitePort if sitePort is not None else getattr(self, 'sitePort', '')
+        s_phpver = phpVersion if phpVersion is not None else getattr(self, 'phpVersion', '')
 
         source_tpl = self.getNgxTplDir() + '/nginx.conf'
-        vhost_file = self.getHostConf(self.siteName)
+        vhost_file = self.getHostConf(s_name)
         content = yf.readFile(source_tpl)
 
-        content = content.replace('{$PORT}', self.sitePort)
-        content = content.replace('{$SERVER_NAME}', self.siteName)
-        content = content.replace('{$ROOT_DIR}', self.sitePath)
+        content = content.replace('{$PORT}', s_port)
+        content = content.replace('{$SERVER_NAME}', s_name)
+        content = content.replace('{$ROOT_DIR}', s_path)
         content = content.replace('{$PHP_DIR}', self.setupPath + '/php')
-        content = content.replace('{$PHPVER}', self.phpVersion)
+        content = content.replace('{$PHPVER}', s_phpver)
         content = content.replace('{$OR_REWRITE}', self.rewritePath)
         # content = content.replace('{$OR_REDIRECT}', self.redirectPath)
         # content = content.replace('{$OR_PROXY}', self.proxyPath)
@@ -951,7 +986,7 @@ class sites(object):
 #     }
 # }
 # '''
-        rewrite_file = self.getRewriteConf(self.siteName)
+        rewrite_file = self.getRewriteConf(s_name)
         yf.writeFile(rewrite_file, '')
 
     # 设置网站过期
@@ -1629,9 +1664,17 @@ class sites(object):
         if len(fix) < 2:
             return yf.returnData(False, 'site.py_msg_334625')
 
+        fix_items = [x.strip() for x in str(fix).split(',') if x.strip()]
+        if not fix_items or any(not _NGINX_EXT_RE.fullmatch(x) for x in fix_items):
+            return yf.returnData(False, 'site.py_msg_334625')
+        domain_items = [x.strip() for x in str(domains or '').split(',') if x.strip()]
+        if any(not _NGINX_REFERER_ITEM_RE.fullmatch(x) for x in domain_items):
+            return yf.returnData(False, 'site.py_msg_5a2b21')
+
         file = self.getHostConf(name)
         if os.path.exists(file):
-            conf = yf.readFile(file)
+            old_conf = yf.readFile(file)
+            conf = old_conf
             if status == 'false':
                 rep = r"\s{0,4}#SECURITY-START(\n|.){1,500}#SECURITY-END\n?"
                 conf = re.sub(rep, '', conf)
@@ -1640,9 +1683,9 @@ class sites(object):
                 rep = r"\s{0,4}#SECURITY-START(\n|.){1,500}#SECURITY-END\n?"
                 conf = re.sub(rep, '', conf)
 
-                valid_referers = domains.strip().replace(',', ' ')
+                valid_referers = ' '.join(domain_items)
                 if none == 'true':
-                    valid_referers = 'none blocked ' + valid_referers
+                    valid_referers = ('none blocked ' + valid_referers).strip()
 
                 pre_path = self.setupPath + "/php/conf"
                 re_path = r"include\s+" + pre_path + "/enable-php-"
@@ -1657,10 +1700,14 @@ class sites(object):
         }
     }
     #SECURITY-END
-    include %s/enable-php-''' % (fix.strip().replace(',', '|'), valid_referers, pre_path)
+    include %s/enable-php-''' % ('|'.join(fix_items), valid_referers, pre_path)
                 conf = re.sub(re_path, rconf, conf)
                 yf.writeLog('网站管理', '站点[' + name + ']已开启防盗链!')
             yf.writeFile(file, conf)
+            check_res = _check_web_config_if_installed()
+            if check_res != True:
+                yf.writeFile(file, old_conf)
+                return yf.returnData(False, 'utils.py_msg_bba80d', None, check_res)
         yf.restartWeb()
         return yf.returnData(True, 'common.set_success')
 
@@ -1741,15 +1788,24 @@ class sites(object):
         if len(index) < 3:
             return yf.returnData(False, 'site.py_msg_b36bbf')
 
+        index_items = [x.strip() for x in index.split(',') if x.strip()]
+        if not index_items or any((not _NGINX_EXT_RE.fullmatch(x)) or '..' in x for x in index_items):
+            return yf.returnData(False, 'site.py_msg_ac9a59')
+
         info = thisdb.getSitesById(site_id)
         siteName = info['name']
-        index_l = index.replace(",", " ")
+        index_l = ' '.join(index_items)
         file = self.getHostConf(siteName)
         conf = yf.readFile(file)
         if conf:
+            old_conf = conf
             rep = r"\s+index\s+.+;"
             conf = re.sub(rep, "\n\tindex " + index_l + ";", conf)
             yf.writeFile(file, conf)
+            check_res = _check_web_config_if_installed()
+            if check_res != True:
+                yf.writeFile(file, old_conf)
+                return yf.returnData(False, 'utils.py_msg_bba80d', None, check_res)
 
         yf.writeLog('网站管理', '站点[{1}]设置{2}成功', (siteName, index_l))
         return yf.returnData(True, 'common.set_success')
@@ -1782,9 +1838,15 @@ class sites(object):
         return data
 
     def setLimitNet(self, site_id, perserver, perip, limit_rate):
-        str_perserver = 'limit_conn perserver ' + perserver + ';'
-        str_perip = 'limit_conn perip ' + perip + ';'
-        str_limit_rate = 'limit_rate ' + limit_rate + 'k;'
+        p_server = str(perserver).strip()
+        p_ip = str(perip).strip()
+        p_rate = str(limit_rate).strip()
+        if not (p_server.isdigit() and p_ip.isdigit() and p_rate.isdigit()):
+            return yf.returnData(False, 'site.py_msg_5a2b21')
+
+        str_perserver = 'limit_conn perserver ' + p_server + ';'
+        str_perip = 'limit_conn perip ' + p_ip + ';'
+        str_limit_rate = 'limit_rate ' + p_rate + 'k;'
 
         info = thisdb.getSitesById(site_id)
         siteName = info['name']
@@ -1793,6 +1855,7 @@ class sites(object):
         conf = yf.readFile(filename)
         if not conf:
             return yf.returnData(False, 'utils.py_msg_802376', None, siteName)
+        old_conf = conf
         if(conf.find('limit_conn perserver') != -1):
             # 替换总并发
             rep = r"limit_conn\s+perserver\s+([0-9]+);"
@@ -1812,6 +1875,10 @@ class sites(object):
                                 str_limit_rate)
 
         yf.writeFile(filename, conf)
+        check_res = _check_web_config_if_installed()
+        if check_res != True:
+            yf.writeFile(filename, old_conf)
+            return yf.returnData(False, 'utils.py_msg_bba80d', None, check_res)
         yf.restartWeb()
         yf.writeLog('网站管理', '网站[{1}]流量限制已开启!', (siteName,))
         return yf.returnData(True, 'common.set_success')
@@ -1909,7 +1976,14 @@ class sites(object):
     # get redirect status
     def setRedirect(self, site_name, site_from, to, type, r_type, keep_path):
         site_name = safeSiteName(site_name)
+        site_from = str(site_from or '').strip()
+        to = str(to or '').strip()
         if site_name == '' or site_from == '' or to == '' or type == '' or r_type == '':
+            return yf.returnData(False, 'site.py_msg_5a2b21')
+
+        if not _is_safe_nginx_url(to):
+            return yf.returnData(False, 'site.py_msg_708dcd')
+        if not _NGINX_PATH_RE.fullmatch(site_from):
             return yf.returnData(False, 'site.py_msg_5a2b21')
 
         redirect_file = self.getRedirectDataPath(site_name)
@@ -1962,10 +2036,6 @@ class sites(object):
             if item["r_from"] == site_from:
                 return yf.returnData(False, 'site.py_msg_c57849')
 
-        rep = r"http(s)?\:\/\/([a-zA-Z0-9][-a-zA-Z0-9]{0,62}\.)+([a-zA-Z0-9][a-zA-Z0-9]{0,62})+.?"
-        if not re.match(rep, to):
-            return yf.returnData(False, 'site.py_msg_708dcd')
-
         # write data json file
         data.append({"r_from": site_from, "type": _type_code, "r_type": _type_code,"r_to": to, 'keep_path': _keep_path, 'id': _id})
         yf.writeFile(redirect_file, json.dumps(data))
@@ -1977,11 +2047,14 @@ class sites(object):
 
     def getRedirectConf(self, site_name, redirect_id):
         site_name = safeSiteName(site_name)
+        redirect_id = safeSiteName(redirect_id)
         if redirect_id == '' or site_name == '':
             return yf.returnData(False, 'site.py_msg_5a2b21')
 
         path = self.getRedirectPath(site_name)
         conf = "{}/{}.conf".format(path, redirect_id)
+        if not os.path.realpath(conf).startswith(os.path.realpath(path) + os.sep):
+            return yf.returnData(False, 'site.py_msg_5a2b21')
         data = yf.readFile(conf)
         if data == False:
             return yf.returnData(False, 'site.py_msg_0c62e8')
@@ -1990,6 +2063,7 @@ class sites(object):
         # 删除指定重定向
     def delRedirect(self,siteName, rid):
         siteName = safeSiteName(siteName)
+        rid = safeSiteName(rid)
         if rid == '' or siteName == '':
             return yf.returnData(False, 'site.py_msg_5a2b21')
 
@@ -2007,7 +2081,10 @@ class sites(object):
             if len(data) == 0:
                 self.operateRedirectConf(siteName, 'stop')
             # remove conf file
-            target_conf = "{}/{}.conf".format(self.getRedirectPath(siteName), rid)
+            r_dir = self.getRedirectPath(siteName)
+            target_conf = "{}/{}.conf".format(r_dir, rid)
+            if not os.path.realpath(target_conf).startswith(os.path.realpath(r_dir) + os.sep):
+                return yf.returnData(False, 'site.py_msg_5a2b21')
             if os.path.exists(target_conf):
                 try:
                     os.remove(target_conf)
@@ -2103,12 +2180,19 @@ class sites(object):
         from urllib.parse import urlparse
         site_name = safeSiteName(site_name)
         proxy_id = safeSiteName(proxy_id)
+        site_from = str(site_from or '').strip()
+        to = str(to or '').strip()
+        host = str(host or '').strip()
+        cache_time = str(cache_time if cache_time is not None else '1').strip() or '1'
         if  site_name == "" or site_from == "" or to == "" or host == "" or name == "":
             return yf.returnData(False, 'site.py_msg_d2a11d')
 
-        rep = r"http(s)?\:\/\/([a-zA-Z0-9][-a-zA-Z0-9]{0,62}\.)+([a-zA-Z0-9][a-zA-Z0-9]{0,62})+.?"
-        if not re.match(rep, to):
+        if not _is_safe_nginx_url(to):
             return yf.returnData(False, 'site.py_msg_2d613e')
+        if not _NGINX_PATH_RE.fullmatch(site_from) or not _NGINX_HOST_RE.fullmatch(host):
+            return yf.returnData(False, 'site.py_msg_d2a11d')
+        if open_cache == 'on' and not cache_time.isdigit():
+            return yf.returnData(False, 'site.py_msg_d2a11d')
 
         proxy_site_path = self.getProxyDataPath(site_name)
         data_content = yf.readFile(proxy_site_path) if os.path.exists(proxy_site_path) else ""
@@ -2452,17 +2536,23 @@ location  {from} {\n\
 
     def saveRedirectConf(self, site_name, redirect_id, config):
         site_name = safeSiteName(site_name)
+        redirect_id = safeSiteName(redirect_id)
         if redirect_id == '' or site_name == '':
             return yf.returnData(False, 'site.py_msg_5a2b21')
 
-        _old_config = yf.readFile("{}/{}/{}.conf".format(self.redirectPath, site_name, redirect_id))
+        r_dir = os.path.join(self.redirectPath, site_name)
+        conf_path = "{}/{}/{}.conf".format(self.redirectPath, site_name, redirect_id)
+        if not os.path.realpath(conf_path).startswith(os.path.realpath(r_dir) + os.sep):
+            return yf.returnData(False, 'site.py_msg_5a2b21')
+
+        _old_config = yf.readFile(conf_path)
         if _old_config == False:
             return yf.returnData(False, 'site.py_msg_af1106')
 
-        yf.writeFile("{}/{}/{}.conf".format(self.redirectPath, site_name, redirect_id), config)
+        yf.writeFile(conf_path, config)
         rule_test = yf.checkWebConfig()
         if rule_test != True:
-            yf.writeFile("{}/{}/{}.conf".format(self.redirectPath,site_name, redirect_id), _old_config)
+            yf.writeFile(conf_path, _old_config)
             return yf.returnData(False, 'utils.py_msg_bba80d', None, rule_test)
 
         self.operateRedirectConf(site_name, 'start')

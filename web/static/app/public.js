@@ -4305,6 +4305,9 @@ function pluginStandAloneLogs(_name, version, func, _args, line) {
 
 $(function () {
   setInterval(function () {
+    if (typeof yfVisible === 'function' && !yfVisible()) {
+      return;
+    }
     check_login();
   }, 6000);
   autoHeight();

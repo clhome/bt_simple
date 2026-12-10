@@ -136,18 +136,6 @@ class Sql():
                     conn.text_factory = lambda x: x.decode('utf-8', 'ignore')
                     self._applyPragmas(conn)
                     _local.connections[self.__DB_FILE] = conn
-                else:
-                    try:
-                        conn.execute("SELECT 1")
-                    except (sqlite3.ProgrammingError, sqlite3.OperationalError):
-                        try:
-                            conn.close()
-                        except Exception as _e:
-                            yf.writeFileLog('[db] 重连前关闭旧连接失败: %s' % _e)
-                        conn = sqlite3.connect(self.__DB_FILE, check_same_thread=False, timeout=self._getTimeout())
-                        conn.text_factory = lambda x: x.decode('utf-8', 'ignore')
-                        self._applyPragmas(conn)
-                        _local.connections[self.__DB_FILE] = conn
                 
                 self.__DB_CONN = _local.connections[self.__DB_FILE]
         except Exception as ex:
@@ -238,7 +226,8 @@ class Sql():
             ver = row[0] if row else None
         except Exception:
             ver = None
-        cached = _table_fields_cache.get(name)
+        cache_key = (self.__DB_FILE, name)
+        cached = _table_fields_cache.get(cache_key)
         if cached is not None and cached[0] == ver:
             return cached[1]
 
@@ -250,7 +239,7 @@ class Sql():
         for i in data:
             fields.append(i[1])
             
-        _table_fields_cache[name] = (ver, fields)
+        _table_fields_cache[cache_key] = (ver, fields)
         return fields
 
     def getDbFieldString(self,name):
@@ -402,6 +391,12 @@ class Sql():
             self.__DB_CONN.commit()
             return last_id
         except Exception as ex:
+            if self.__DB_CONN is not None:
+                try:
+                    self.__DB_CONN.rollback()
+                except Exception as _re:
+                    yf.writeFileLog('[db] rollback 失败: %s' % _re)
+            self.__close()
             yf.writeFileLog(str(ex))
             return 0
 
@@ -489,6 +484,12 @@ class Sql():
             self.__DB_CONN.commit()
             return result.rowcount
         except Exception as ex:
+            if self.__DB_CONN is not None:
+                try:
+                    self.__DB_CONN.rollback()
+                except Exception as _re:
+                    yf.writeFileLog('[db] rollback 失败: %s' % _re)
+            self.__close()
             return "error: " + str(ex)
 
     def delete(self, id=None):
@@ -504,6 +505,12 @@ class Sql():
             self.__DB_CONN.commit()
             return result.rowcount
         except Exception as ex:
+            if self.__DB_CONN is not None:
+                try:
+                    self.__DB_CONN.rollback()
+                except Exception as _re:
+                    yf.writeFileLog('[db] rollback 失败: %s' % _re)
+            self.__close()
             return "error: " + str(ex)
 
     def originExecute(self, sql, param=()):
@@ -513,6 +520,11 @@ class Sql():
             self.__DB_CONN.commit()
             return result
         except Exception as ex:
+            if self.__DB_CONN is not None:
+                try:
+                    self.__DB_CONN.rollback()
+                except Exception as _re:
+                    yf.writeFileLog('[db] rollback 失败: %s' % _re)
             return "error: " + str(ex)
 
     def execute(self, sql, param=()):
@@ -523,6 +535,11 @@ class Sql():
             self.__DB_CONN.commit()
             return result.rowcount
         except Exception as ex:
+            if self.__DB_CONN is not None:
+                try:
+                    self.__DB_CONN.rollback()
+                except Exception as _re:
+                    yf.writeFileLog('[db] rollback 失败: %s' % _re)
             return "error: " + str(ex)
 
     def query(self, sql, param=()):

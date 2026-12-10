@@ -193,6 +193,7 @@ def file():
         return ''
 
     plugin_dir = os.path.abspath(yf.getPluginDir() + '/' + name)
+    plugin_dir_real = os.path.realpath(plugin_dir)
 
     if f in ('ico.png', 'ico.svg'):
         svg_file = os.path.join(plugin_dir, 'ico.svg')
@@ -205,8 +206,11 @@ def file():
             return ''
     else:
         target_file = os.path.abspath(os.path.join(plugin_dir, f))
-        # 严格防御路径遍历：文件必须严格位于当前插件目录下
+        # 严格防御路径遍历与中间目录软链：同时校验 abspath 与 realpath
         if not target_file.startswith(plugin_dir + os.sep) and target_file != plugin_dir:
+            return Response('Forbidden', status=403)
+        target_real = os.path.realpath(target_file)
+        if not target_real.startswith(plugin_dir_real + os.sep) and target_real != plugin_dir_real:
             return Response('Forbidden', status=403)
         file = target_file
         if not os.path.exists(file):
@@ -230,27 +234,28 @@ def file():
             'Cache-Control': 'no-cache, must-revalidate'
         }))
     elif suffix == '.svg':
-        content = open(file, 'rb').read()
+        with open(file, 'rb') as _fh:
+            content = _fh.read()
         headers['Content-Type'] = 'image/svg+xml; charset="utf-8"'
         return make_response(Response(content, headers=headers))
     elif suffix == '.png':
-        content = open(file, 'rb').read()
+        with open(file, 'rb') as _fh:
+            content = _fh.read()
         headers['Content-Type'] = 'image/png'
         return make_response(Response(content, headers=headers))
     elif suffix in ('.jpg', '.jpeg'):
-        content = open(file, 'rb').read()
+        with open(file, 'rb') as _fh:
+            content = _fh.read()
         headers['Content-Type'] = 'image/jpeg'
         return make_response(Response(content, headers=headers))
     elif suffix == '.gif':
-        content = open(file, 'rb').read()
+        with open(file, 'rb') as _fh:
+            content = _fh.read()
         headers['Content-Type'] = 'image/gif'
         return make_response(Response(content, headers=headers))
-    elif suffix == '.json':
-        content = yf.readFile(file)
-        headers['Content-Type'] = 'application/json; charset="utf-8"'
-        return make_response(Response(content, headers=headers))
     
-    content = open(file, 'rb').read()
+    with open(file, 'rb') as _fh:
+        content = _fh.read()
     return make_response(Response(content, headers=headers))
 
 

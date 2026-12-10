@@ -2605,15 +2605,22 @@ def importDbBackup():
 
     pwd = getRootPwd()
     sock = getSocketFile()
-    mysql_cmd = getServerDir() + '/bin/mysql -S ' + yf.shlexQuote(sock) + ' -uroot -p' + \
-        yf.shlexQuote(pwd) + ' ' + yf.shlexQuote(name) + ' < ' + yf.shlexQuote(file_path_sql)
-
-    # print(mysql_cmd)
-    # os.system(mysql_cmd)
-
-    rdata = yf.execShell(mysql_cmd)
-    if rdata[1].lower().find('error') > -1:
-        return yf.returnJson(False, rdata[1])
+    # 通过 MYSQL_PWD 环境变量传密并用 stdin 导入，避免 ps aux 暴露明文 root 密码
+    import subprocess as _sp
+    _env = dict(os.environ)
+    _env['MYSQL_PWD'] = str(pwd or '')
+    with open(file_path_sql, 'rb') as _sql_fh:
+        _res = _sp.run(
+            [getServerDir() + '/bin/mysql', '-S', sock, '-uroot', name],
+            stdin=_sql_fh,
+            stdout=_sp.PIPE,
+            stderr=_sp.PIPE,
+            env=_env,
+            timeout=yf.EXEC_ARCHIVE_TIMEOUT,
+        )
+    _err = _res.stderr.decode('utf-8', errors='replace')
+    if _res.returncode != 0 or _err.lower().find('error') > -1:
+        return yf.returnJson(False, _err or 'import failed')
 
     return yf.returnJson(True, 'ok')
 
@@ -2665,12 +2672,13 @@ def importDbBackupProgressBar():
     pwd = getRootPwd()
     sock = getSocketFile()
 
-    # sock / pwd / file_path_sql / name 同上：先 shlexQuote 再拼进 shell
-    mysql_cmd = getServerDir() + '/bin/mysql -S ' + yf.shlexQuote(sock) + ' -uroot -p' + \
-        yf.shlexQuote(pwd) + ' ' + yf.shlexQuote(name)
-    mysql_cmd_progress_bar = "pv -t -p " + yf.shlexQuote(file_path_sql) + '|' + mysql_cmd
-    print(mysql_cmd_progress_bar)
-    rdata = yf.execShell(mysql_cmd_progress_bar)
+    # 通过环境变量 MYSQL_PWD 传密，杜绝命令行与 stdout 日志泄露 root 明文密码
+    import subprocess as _sp
+    _env = dict(os.environ)
+    _env['MYSQL_PWD'] = str(pwd or '')
+    mysql_cmd = yf.shlexQuote(getServerDir() + '/bin/mysql') + ' -S ' + yf.shlexQuote(sock) + ' -uroot ' + yf.shlexQuote(name)
+    mysql_cmd_progress_bar = "pv -t -p " + yf.shlexQuote(file_path_sql) + ' | ' + mysql_cmd
+    _sp.run(mysql_cmd_progress_bar, shell=True, env=_env, timeout=yf.EXEC_ARCHIVE_TIMEOUT)
     return ''
 
 

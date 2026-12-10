@@ -217,7 +217,7 @@ WantedBy=multi-user.target
             return yf.returnJson(False, "配置格式错误，必须包含 [Unit] 和 [Service] 节点")
             
         content = re.sub(r'^Documentation=.*$\n?', '', user_content, flags=re.MULTILINE)
-        service_content = content.replace('[Unit]', f'[Unit]\nDocumentation=https://yufeng.tag')
+        service_content = content.replace('[Unit]', f'[Unit]\nDocumentation=https://yufeng.tag', 1)
         service_content = re.sub(r'\n+', '\n', service_content)
 
     try:

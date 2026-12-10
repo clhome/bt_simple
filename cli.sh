@@ -89,23 +89,26 @@ yf_start_bgtask(){
 
 yf_stop()
 {
-	APP_LIST=`ps -ef|grep app:app |grep -v grep|awk '{print $2}'`
+	if [ -f "${DIR}/logs/panel.pid" ]; then
+		_pid=$(cat "${DIR}/logs/panel.pid" 2>/dev/null)
+		if [ -n "$_pid" ] && kill -0 "$_pid" > /dev/null 2>&1; then
+			kill -15 "$_pid" > /dev/null 2>&1
+		fi
+	fi
+
+	APP_LIST=$(ps aux | grep -E "gunicorn.*(setting\.py|${DIR}).*app:app|gunicorn.*app:app" | grep -v grep | awk '{print $2}')
 	for p in $APP_LIST
 	do
-	    kill -15 $p > /dev/null 2>&1
+		if [ ! -r "/proc/${p}/cwd" ] || [ "$(readlink -f "/proc/${p}/cwd" 2>/dev/null)" = "${DIR}/web" ] || tr '\0' ' ' < "/proc/${p}/cmdline" 2>/dev/null | grep -q 'setting.py'; then
+			kill -15 "$p" > /dev/null 2>&1
+		fi
 	done
 
-	TASK_LIST=`ps -ef|grep panel_task.py | grep -v grep |awk '{print $2}'`
-    for p in $TASK_LIST
-    do
-    	kill -15 $p > /dev/null 2>&1
-    done
-
-    zzpids=`ps -A -o stat,ppid,pid | grep -e '^[Zz]' | awk '{print $2}'`
-    for p in $zzpids
-    do
-        kill -15 ${p} > /dev/null 2>&1
-    done
+	TASK_LIST=$(ps aux | grep 'panel_task.py' | grep -v grep | awk '{print $2}')
+	for p in $TASK_LIST
+	do
+		kill -15 "$p" > /dev/null 2>&1
+	done
 }
 
 case "$1" in

@@ -60,9 +60,16 @@ def toAddtime(data, tomem=False):
             count = 0
         return tmp
 
-# 格式化addtime列
-def toUseAddtime(data):
+# 格式化addtime列（超 600 点时自动等距降采样，避免 7~30 天查询返回十万级数据行）
+def toUseAddtime(data, max_points=600):
     dlen = len(data)
+    if dlen > max_points and max_points > 1:
+        step = max(1, dlen // max_points)
+        sampled = data[::step]
+        if sampled[-1] is not data[-1]:
+            sampled.append(data[-1])
+        data = sampled
+        dlen = len(data)
     for i in range(dlen):
         data[i]['addtime'] = time.strftime('%m/%d %H:%M:%S', time.localtime(float(data[i]['addtime'])))
     return data

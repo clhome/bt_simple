@@ -405,8 +405,13 @@ def unzip(sfile, dfile, stype, path):
     ok, reason = safePath(sfile)
     if not ok:
         return yf.returnData(False, reason)
+    if ',' in sfile:
+        for _sf_check in [sf for sf in sfile.split(',') if sf]:
+            ok, reason = safePath(_sf_check)
+            if not ok:
+                return yf.returnData(False, reason)
 
-    if not os.path.exists(sfile):
+    if ',' not in sfile and not os.path.exists(sfile):
         return yf.returnData(False, 'file.py_msg_e0fb06')
 
     try:
@@ -419,14 +424,14 @@ def unzip(sfile, dfile, stype, path):
             if not ok:
                 return yf.returnData(False, _archiveRejectMsg(code))
             q_sfile = yf.shlexQuote(sfile)
-            yf.execShell("cd " + q_path + " && unzip -o -d " + q_dfile + " " + q_sfile + " > " + q_tmps + " 2>&1 &")
+            yf.execShell("cd " + q_path + " && unzip -o -d " + q_dfile + " -- " + q_sfile + " > " + q_tmps + " 2>&1 &")
         else:
             # sfile 可为逗号分隔的多个 tar 包：逐个校验成员名，任一越界即整体拒绝
             for _sf in [sf for sf in sfile.split(',') if sf]:
                 ok, code = safeArchiveCheck(_sf, dfile, 'tar')
                 if not ok:
                     return yf.returnData(False, _archiveRejectMsg(code))
-            sfiles = ' '.join(yf.shlexQuote(sf) for sf in sfile.split(',') if sf)
+            sfiles = ' '.join(yf.shlexQuote(sf if sf.startswith('/') else ('./' + sf if sf.startswith('-') else sf)) for sf in sfile.split(',') if sf)
             yf.execShell("cd " + q_path + " && tar -zxvf " + sfiles + " -C " + q_dfile + " > " + q_tmps + " 2>&1 &")
 
         if os.path.exists(dfile):
@@ -479,7 +484,7 @@ def uncompress(sfile, dfile, path):
             ok, code = safeArchiveCheck(sfile, dfile, 'zip')
             if not ok:
                 return yf.returnData(False, _archiveRejectMsg(code))
-            cmd += "&& unzip -o -d " + q_dfile + " " + q_sfile + " > " + q_tmps + " 2>&1 &"
+            cmd += "&& unzip -o -d " + q_dfile + " -- " + q_sfile + " > " + q_tmps + " 2>&1 &"
             yf.execShell(cmd)
         elif extension == 'tar.gz':
             ok, code = safeArchiveCheck(sfile, dfile, 'tar')
@@ -492,19 +497,19 @@ def uncompress(sfile, dfile, path):
             ok, code = safeArchiveCheck(sfile, os.path.dirname(sfile), 'gz')
             if not ok:
                 return yf.returnData(False, _archiveRejectMsg(code))
-            cmd += "&& gunzip -k " + q_sfile + " > " + q_tmps + " 2>&1 &"
+            cmd += "&& gunzip -k -- " + q_sfile + " > " + q_tmps + " 2>&1 &"
             yf.execShell(cmd)
         elif extension == 'rar':
             ok, code = safeArchiveCheck(sfile, dfile, 'rar')
             if not ok:
                 return yf.returnData(False, _archiveRejectMsg(code))
-            cmd += "&& unrar x " + q_sfile + " " + q_dfile + " > " + q_tmps + " 2>&1 &"
+            cmd += "&& unrar x -- " + q_sfile + " " + q_dfile + " > " + q_tmps + " 2>&1 &"
             yf.execShell(cmd)
         elif extension == '7z':
             ok, code = safeArchiveCheck(sfile, dfile, '7z')
             if not ok:
                 return yf.returnData(False, _archiveRejectMsg(code))
-            cmd += "&& 7z x " + q_sfile + " -r -o" + q_dfile + " > " + q_tmps + " 2>&1 &"
+            cmd += "&& 7z x -snl -- " + q_sfile + " -r -o" + q_dfile + " > " + q_tmps + " 2>&1 &"
             yf.execShell(cmd)
         elif extension == 'xz':
             ok, code = safeArchiveCheck(sfile, dfile, 'tar')
@@ -548,17 +553,22 @@ def setBatchData(path, stype, access, user, data):
                 if not checkDir(filename):
                     return yf.returnData(False, 'FILE_DANGER')
                 
-                # 使用原生 Python 操作替换 os.system
+                # 使用原生 Python 操作替换 os.system，显式跳过符号链接防跨目录改权
                 mode = int(access, 8)
-                for root, dirs, files in os.walk(filename):
+                for root, dirs, files in os.walk(filename, followlinks=False):
                     for d in dirs:
-                        os.chmod(os.path.join(root, d), mode)
-                        shutil.chown(os.path.join(root, d), user, user)
+                        p = os.path.join(root, d)
+                        if not os.path.islink(p):
+                            os.chmod(p, mode)
+                            shutil.chown(p, user, user)
                     for f in files:
-                        os.chmod(os.path.join(root, f), mode)
-                        shutil.chown(os.path.join(root, f), user, user)
-                os.chmod(filename, mode)
-                shutil.chown(filename, user, user)
+                        p = os.path.join(root, f)
+                        if not os.path.islink(p):
+                            os.chmod(p, mode)
+                            shutil.chown(p, user, user)
+                if not os.path.islink(filename):
+                    os.chmod(filename, mode)
+                    shutil.chown(filename, user, user)
             except Exception as _e:
                 continue
         yf.writeLog('文件管理', '批量设置权限成功!')
@@ -707,24 +717,25 @@ def zip(sfile, dfile, stype, path):
     q_dfile = yf.shlexQuote(dfile)
     q_tmps = yf.shlexQuote(tmps)
     if sfile.find(',') == -1:
-        q_sfile = yf.shlexQuote(sfile)
+        safe_sf = ('./' + sfile) if sfile.startswith('-') else sfile
+        q_sfile = yf.shlexQuote(safe_sf)
         if stype == 'zip':
-            yf.execShell("cd " + q_path + " && zip " + q_dfile + " -r " + q_sfile + " > " + q_tmps + " 2>&1", timeout=yf.EXEC_ARCHIVE_TIMEOUT)
+            yf.execShell("cd " + q_path + " && zip " + q_dfile + " -r -- " + q_sfile + " > " + q_tmps + " 2>&1", timeout=yf.EXEC_ARCHIVE_TIMEOUT)
         elif stype == '7z':
             if not yf.checkBinExist('7z'):
                 return yf.returnData(False, 'file.py_msg_c2cd54')
-            yf.execShell("cd " + q_path + " && 7z a " + q_dfile + " -r " + q_sfile + " > " + q_tmps + " 2>&1", timeout=yf.EXEC_ARCHIVE_TIMEOUT)
+            yf.execShell("cd " + q_path + " && 7z a " + q_dfile + " -r -- " + q_sfile + " > " + q_tmps + " 2>&1", timeout=yf.EXEC_ARCHIVE_TIMEOUT)
         elif stype == 'tar_gz':
-            yf.execShell("cd " + q_path + " && tar -zcvf " + q_dfile + " " + q_sfile + " > " + q_tmps + " 2>&1", timeout=yf.EXEC_ARCHIVE_TIMEOUT)
+            yf.execShell("cd " + q_path + " && tar -zcvf " + q_dfile + " -- " + q_sfile + " > " + q_tmps + " 2>&1", timeout=yf.EXEC_ARCHIVE_TIMEOUT)
         elif stype == 'xz':
-            cmd = "cd " + q_path + " && tar -cJf " + q_dfile + " " + q_sfile + " > " + q_tmps + " 2>&1"
+            cmd = "cd " + q_path + " && tar -cJf " + q_dfile + " -- " + q_sfile + " > " + q_tmps + " 2>&1"
             yf.execShell(cmd, timeout=yf.EXEC_ARCHIVE_TIMEOUT)
         elif stype == 'rar':
             if not yf.checkBinExist('rar'):
                 return yf.returnData(False, 'file.py_msg_4ba9f0')
-            yf.execShell("cd " + q_path + " && rar a " + q_dfile + " " + q_sfile + " > " + q_tmps + " 2>&1", timeout=yf.EXEC_ARCHIVE_TIMEOUT)
+            yf.execShell("cd " + q_path + " && rar a " + q_dfile + " -- " + q_sfile + " > " + q_tmps + " 2>&1", timeout=yf.EXEC_ARCHIVE_TIMEOUT)
         elif stype == 'bz2':
-            yf.execShell("cd " + q_path + " && tar -cjvf " + q_dfile + " " + q_sfile + " > " + q_tmps + " 2>&1", timeout=yf.EXEC_ARCHIVE_TIMEOUT)
+            yf.execShell("cd " + q_path + " && tar -cjvf " + q_dfile + " -- " + q_sfile + " > " + q_tmps + " 2>&1", timeout=yf.EXEC_ARCHIVE_TIMEOUT)
         else:
             return yf.returnData(False, 'file.py_msg_05b0c9')
         yf.writeLog("文件管理", '文件[{1}]压缩[{2}]成功!', (sfile, dfile))
@@ -736,23 +747,25 @@ def zip(sfile, dfile, stype, path):
             if not os.path.exists(sf):
                 return yf.returnData(False, 'file.py_msg_e0fb06')
             rel = sf.replace(path + '/', '')
+            if rel.startswith('-'):
+                rel = './' + rel
             sfiles.append(yf.shlexQuote(rel))
         sfiles_str = ' '.join(sfiles)
 
         if stype == 'zip':
-            yf.execShell("cd " + q_path + " && zip " + q_dfile + " -r " + sfiles_str + " > " + q_tmps + " 2>&1", timeout=yf.EXEC_ARCHIVE_TIMEOUT)
+            yf.execShell("cd " + q_path + " && zip " + q_dfile + " -r -- " + sfiles_str + " > " + q_tmps + " 2>&1", timeout=yf.EXEC_ARCHIVE_TIMEOUT)
         elif stype == '7z':
             if not yf.checkBinExist('7z'):
                 return yf.returnData(False, 'file.py_msg_c2cd54')
-            yf.execShell("cd " + q_path + " && 7z a " + q_dfile + " -r " + sfiles_str + " > " + q_tmps + " 2>&1", timeout=yf.EXEC_ARCHIVE_TIMEOUT)
+            yf.execShell("cd " + q_path + " && 7z a " + q_dfile + " -r -- " + sfiles_str + " > " + q_tmps + " 2>&1", timeout=yf.EXEC_ARCHIVE_TIMEOUT)
         elif stype == 'tar_gz':
-            yf.execShell("cd " + q_path + " && tar -zcvf " + q_dfile + " " + sfiles_str + " > " + q_tmps + " 2>&1", timeout=yf.EXEC_ARCHIVE_TIMEOUT)
+            yf.execShell("cd " + q_path + " && tar -zcvf " + q_dfile + " -- " + sfiles_str + " > " + q_tmps + " 2>&1", timeout=yf.EXEC_ARCHIVE_TIMEOUT)
         elif stype == 'xz':
-            yf.execShell("cd " + q_path + " && tar -cJf " + q_dfile + " " + sfiles_str + " > " + q_tmps + " 2>&1", timeout=yf.EXEC_ARCHIVE_TIMEOUT)
+            yf.execShell("cd " + q_path + " && tar -cJf " + q_dfile + " -- " + sfiles_str + " > " + q_tmps + " 2>&1", timeout=yf.EXEC_ARCHIVE_TIMEOUT)
         elif stype == 'rar':
             if not yf.checkBinExist('rar'):
                 return yf.returnData(False, 'file.py_msg_4ba9f0')
-            yf.execShell("cd " + q_path + " && rar a " + q_dfile + " " + sfiles_str + " > " + q_tmps + " 2>&1", timeout=yf.EXEC_ARCHIVE_TIMEOUT)
+            yf.execShell("cd " + q_path + " && rar a " + q_dfile + " -- " + sfiles_str + " > " + q_tmps + " 2>&1", timeout=yf.EXEC_ARCHIVE_TIMEOUT)
         else:
             return yf.returnData(False, 'file.py_msg_05b0c9')
         yf.writeLog("文件管理", '文件[{1}]压缩[{2}]成功!', (sfile, dfile))
@@ -840,24 +853,31 @@ def setFileAccept(filename):
                 gid = _pwd.getpwnam('www').pw_gid
             except Exception:
                 uid = gid = 0
-        for root, dirs, files in os.walk(filename):
+        for root, dirs, files in os.walk(filename, followlinks=False):
             for d in dirs:
+                p = os.path.join(root, d)
+                if os.path.islink(p):
+                    continue
                 try:
-                    os.chown(os.path.join(root, d), uid, gid)
-                    os.chmod(os.path.join(root, d), 0o755)
+                    os.chown(p, uid, gid)
+                    os.chmod(p, 0o755)
                 except Exception as _e:
                     _log.debug('[file] 递归设置目录属主/权限失败: %s', _e)
             for f in files:
+                p = os.path.join(root, f)
+                if os.path.islink(p):
+                    continue
                 try:
-                    os.chown(os.path.join(root, f), uid, gid)
-                    os.chmod(os.path.join(root, f), 0o755)
+                    os.chown(p, uid, gid)
+                    os.chmod(p, 0o755)
                 except Exception as _e:
                     _log.debug('[file] 递归设置文件属主/权限失败: %s', _e)
-        try:
-            os.chown(filename, uid, gid)
-            os.chmod(filename, 0o755)
-        except Exception as _e:
-            _log.debug('[file] 设置属主/权限失败: %s -> %s', filename, _e)
+        if not os.path.islink(filename):
+            try:
+                os.chown(filename, uid, gid)
+                os.chmod(filename, 0o755)
+            except Exception as _e:
+                _log.debug('[file] 设置属主/权限失败: %s -> %s', filename, _e)
     except Exception as _e:
         _log.debug('[file] 遍历路径设置属主/权限失败: %s', _e)
 
@@ -1285,10 +1305,11 @@ def getAllDirList(path, page=1, size=10, order = '', search=None):
     return data
 
 def getDirList(path, page=1, size=10, order = '', search=None):
-    # 资源自适应分页上限
+    # 资源自适应分页上限与目录扫描上限（防止 50,000+ 文件目录阻塞单核）
+    scan_limit = 5000
     try:
         from core.resources import get_dir_list_limits
-        max_page, _ = get_dir_list_limits()
+        max_page, scan_limit = get_dir_list_limits()
         if int(size) > max_page:
             size = max_page
     except Exception as _e:
@@ -1300,11 +1321,22 @@ def getDirList(path, page=1, size=10, order = '', search=None):
     dirnames = []
     filenames = []
 
+    truncated = False
+    raw_entries = []
     try:
         with os.scandir(path) as it:
-            raw_entries = [e for e in it if e.name not in ('.', '..')]
+            for e in it:
+                if e.name in ('.', '..'):
+                    continue
+                raw_entries.append(e)
+                if len(raw_entries) >= scan_limit:
+                    truncated = True
+                    break
     except Exception:
         raw_entries = []
+
+    if truncated:
+        data['truncated'] = True
 
     if search:
         search_lower = str(search).lower()
@@ -1412,25 +1444,22 @@ def formatFileSize(size):
         size = size / 1024.0
     return f"{size:.2f} PB"
 
-# 获取目录大小(bash/实际字节数) — 超大目录 timeout 3s 熔断
+# 获取目录大小(bash/实际字节数) — 超大目录 timeout 3s 熔断（超时立即返回，不再二次重试或全量 os.walk）
 def getDirSizeByBash(path):
     if not os.path.exists(path):
         return '0 B'
+    import subprocess as _sp
     try:
-        out, err = yf.execShell('timeout 3 du -sb ' + yf.shlexQuote(path))
-        if out and not err:
-            parts = out.strip().split()
-            if parts and parts[0].isdigit():
-                return formatFileSize(int(parts[0]))
-    except Exception as _e:
-        _log.debug('[file] du 统计目录大小失败（execShell 分支）: %s', _e)
-    try:
-        import subprocess as _sp
-        r = _sp.run(['du', '-sb', path], capture_output=True, text=True, timeout=3)
+        r = _sp.run(['du', '-sb', '--', path], capture_output=True, text=True, timeout=3)
         if r.returncode == 0 and r.stdout:
             parts = r.stdout.strip().split()
             if parts and parts[0].isdigit():
                 return formatFileSize(int(parts[0]))
+    except _sp.TimeoutExpired:
+        _log.debug('[file] du 统计目录大小超时（3s 熔断）: %s', path)
+        return '--'
+    except FileNotFoundError as _e:
+        _log.debug('[file] du 命令不可用，回退 Python 统计: %s', _e)
     except Exception as _e:
         _log.debug('[file] du 统计目录大小失败（subprocess 分支）: %s', _e)
     try:
@@ -1476,17 +1505,22 @@ def setFileAccess(filename,user,access):
         if not os.path.exists(filename):
             return yf.returnData(False, 'file.py_msg_e0fb06')
 
-        # 使用原生 Python 操作替换 os.system
+        # 使用原生 Python 操作替换 os.system，显式跳过符号链接防跨目录改权
         mode = int(access, 8)
-        for root, dirs, files in os.walk(filename):
+        for root, dirs, files in os.walk(filename, followlinks=False):
             for d in dirs:
-                os.chmod(os.path.join(root, d), mode)
-                shutil.chown(os.path.join(root, d), user, user)
+                p = os.path.join(root, d)
+                if not os.path.islink(p):
+                    os.chmod(p, mode)
+                    shutil.chown(p, user, user)
             for f in files:
-                os.chmod(os.path.join(root, f), mode)
-                shutil.chown(os.path.join(root, f), user, user)
-        os.chmod(filename, mode)
-        shutil.chown(filename, user, user)
+                p = os.path.join(root, f)
+                if not os.path.islink(p):
+                    os.chmod(p, mode)
+                    shutil.chown(p, user, user)
+        if not os.path.islink(filename):
+            os.chmod(filename, mode)
+            shutil.chown(filename, user, user)
 
         msg = yf.getInfo('设置[{1}]权限为[{2}]所有者为[{3}]', (filename, access, user,))
         yf.writeLog('文件管理', msg)

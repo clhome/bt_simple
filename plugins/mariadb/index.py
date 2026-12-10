@@ -1307,34 +1307,29 @@ def initMariaDbPwd():
         # 不保存没生效的口令，返回 False 让调用方记日志（服务本身是好的）
         return False
 
-    db_option = "-S " + getSocketFile()
+    _env = dict(os.environ)
+    _env['MYSQL_PWD'] = str(pwd or '')
+    _mysql_bin = serverdir + '/bin/mysql'
+    _sock = getSocketFile()
 
-    # 删除空账户
-    drop_empty_user = serverdir + '/bin/mysql ' + db_option + ' -uroot -p' + \
-        pwd + ' -e "use mysql;delete from user where USER=\'\'"'
-    yf.execShell(drop_empty_user)
+    # 删除空账户（通过 MYSQL_PWD 环境变量传密，不出现在 ps aux）
+    subprocess.run([_mysql_bin, '-S', _sock, '-uroot', '-e', "use mysql;delete from user where USER=''"],
+                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=_env, timeout=30)
 
     # 删除测试数据库
-    drop_test_db = serverdir + '/bin/mysql ' + db_option + ' -uroot -p' + \
-        pwd + ' -e "drop database test";'
-    yf.execShell(drop_test_db)
+    subprocess.run([_mysql_bin, '-S', _sock, '-uroot', '-e', "drop database test"],
+                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=_env, timeout=30)
 
     # 删除冗余账户
-    # hostname 来自 `hostname` 命令输出（OS 派生）：既进 shell 又进 SQL。
-    # 旧实现把 hostname 裸拼进 `-e "drop user ''@'<hostname>'"`：双引号内 `"`/`$()`/反引号
-    # 会逃逸成 root 命令注入。这里 SQL 层转义单引号，整条 `-e` 参数再走 yf.shlexQuote。
     hostname = yf.execShell('hostname')[0].strip()
     if hostname != 'localhost':
         sql_hostname = hostname.replace("'", "''")
-        drop_hostname =  serverdir + '/bin/mysql  --defaults-file=' + \
-            myconf + ' -uroot -p' + pwd + ' -e ' + \
-            yf.shlexQuote("drop user ''@'" + sql_hostname + "'")
-        yf.execShell(drop_hostname)
-
-        drop_root_hostname =  serverdir + '/bin/mysql  --defaults-file=' + \
-            myconf + ' -uroot -p' + pwd + ' -e ' + \
-            yf.shlexQuote("drop user 'root'@'" + sql_hostname + "'")
-        yf.execShell(drop_root_hostname)
+        subprocess.run([_mysql_bin, '--defaults-file=' + myconf, '-uroot', '-e',
+                        "drop user ''@'" + sql_hostname + "'"],
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=_env, timeout=30)
+        subprocess.run([_mysql_bin, '--defaults-file=' + myconf, '-uroot', '-e',
+                        "drop user 'root'@'" + sql_hostname + "'"],
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=_env, timeout=30)
     return True
 
 
@@ -1923,11 +1918,13 @@ def importDbBackup():
     if not os.path.exists(mysql_bin):
         mysql_bin = getServerDir() + '/bin/mysql'
 
-    cmd = [mysql_bin, '-S', sock, '-uroot', '-p' + str(pwd or ''), name]
+    cmd = [mysql_bin, '-S', sock, '-uroot', name]
+    _env = dict(os.environ)
+    _env['MYSQL_PWD'] = str(pwd or '')
     try:
         with open(file_path_sql, 'r', encoding='utf-8', errors='ignore') as f:
-            p = subprocess.Popen(cmd, stdin=f, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            stdout, stderr = p.communicate()
+            p = subprocess.Popen(cmd, stdin=f, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=_env)
+            stdout, stderr = p.communicate(timeout=yf.EXEC_ARCHIVE_TIMEOUT)
             if p.returncode != 0:
                 return yf.returnJson(False, '导入失败: ' + stderr.decode('utf-8', errors='ignore'))
     except Exception as e:
@@ -2300,14 +2297,16 @@ def importDbExternalProgressBar():
         mysql_bin = getServerDir() + '/bin/mysql'
 
     pv_cmd = ['pv', '-t', '-p', import_sql]
-    mysql_cmd = [mysql_bin, '--defaults-file=' + my_cnf, '-uroot', '-p' + str(pwd or ''), '-f', name]
+    mysql_cmd = [mysql_bin, '--defaults-file=' + my_cnf, '-uroot', '-f', name]
+    _env = dict(os.environ)
+    _env['MYSQL_PWD'] = str(pwd or '')
 
     try:
         p_pv = subprocess.Popen(pv_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        p_mysql = subprocess.Popen(mysql_cmd, stdin=p_pv.stdout, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        p_mysql = subprocess.Popen(mysql_cmd, stdin=p_pv.stdout, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=_env)
         p_pv.stdout.close()
-        stdout, stderr = p_mysql.communicate()
-        p_pv.communicate()
+        stdout, stderr = p_mysql.communicate(timeout=yf.EXEC_ARCHIVE_TIMEOUT)
+        p_pv.communicate(timeout=30)
     except Exception as e:
         _log.debug('[mariadb] importDbExternalProgressBar 异常已忽略: %s', e)
 

@@ -244,8 +244,13 @@ def execute_clean(options=None):
     # 6. 触发 Web 服务日志句柄非破坏性刷新 (Reopen logs)
     if yf and not yf.isAppleSystem() and os.name != 'nt':
         try:
-            # 针对 OpenResty / Nginx 刷新文件句柄
-            yf.execShell("pkill -USR1 -f nginx 2>/dev/null || true")
+            # 优先读取 nginx.pid 精准发 USR1，避免 pkill -f nginx 模糊匹配误伤无关进程
+            import signal as _sig
+            _pid_file = os.path.join(yf.getServerDir(), 'openresty', 'nginx', 'logs', 'nginx.pid')
+            if os.path.isfile(_pid_file):
+                _pid_str = (yf.readFile(_pid_file) or '').strip()
+                if _pid_str.isdigit():
+                    os.kill(int(_pid_str), _sig.SIGUSR1)
         except Exception as _e:
             _log.debug('[clean] execute_clean 异常已忽略: %s', _e)
 

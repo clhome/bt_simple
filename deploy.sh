@@ -1601,8 +1601,10 @@ stop_panel() {
     if [ -f /etc/init.d/bt ]; then
         /etc/init.d/bt stop 2>/dev/null
     fi
-    # 强杀残留
-    ps aux | grep -E 'gunicorn.*app:app|panel_task\.py' | grep -v grep | awk '{print $2}' | xargs kill -9 2>/dev/null
+    # 精确清理残留面板进程（避免宽泛匹配宿主机其他 app:app 业务）
+    ps aux | grep -E 'gunicorn -c setting\.py app:app|panel_task\.py' | grep -v grep | awk '{print $2}' | xargs -r kill -15 2>/dev/null
+    sleep 1
+    ps aux | grep -E 'gunicorn -c setting\.py app:app|panel_task\.py' | grep -v grep | awk '{print $2}' | xargs -r kill -9 2>/dev/null
     sleep 1
 }
 
@@ -1781,19 +1783,49 @@ YF_OP_WAF_SYNC
     fi
 }
 
-# 将代码部署到面板目录
+# 将代码部署到面板目录（同盘暂存 + 原子切换，防断电/满盘砖机）
 deploy_code() {
     local src="/tmp/bt_simple_deploy"
     log_info "部署代码到 ${PANEL_DIR} ..."
 
-    # 核心代码目录及文档
+    # 磁盘剩余空间预检（至少预留 100MB）
+    local avail_kb
+    avail_kb=$(df -Pk "${PANEL_DIR}" 2>/dev/null | awk 'NR==2 {print $4}')
+    if [ -n "$avail_kb" ] && [ "$avail_kb" -lt 102400 ] 2>/dev/null; then
+        log_error "磁盘可用空间不足 100MB（当前剩余 ${avail_kb}KB），中止代码覆盖以防升级损坏"
+        return 1
+    fi
+
+    # 核心代码目录及文档：先拷贝到同盘暂存目录，再原子 mv 切换
     local CODE_ITEMS="deploy.sh web panel_task.py panel_tools.py cli.sh scripts route version.py branding.py requirements.txt README.md RELEASE_TEMPLATE.md"
+    local stage_dir="${PANEL_DIR}/.deploy_staging"
+    rm -rf "${stage_dir}"
+    mkdir -p "${stage_dir}" || return 1
+
     for item in $CODE_ITEMS; do
-        if [ -e ${src}/${item} ]; then
-            rm -rf ${PANEL_DIR}/${item}
-            cp -rf ${src}/${item} ${PANEL_DIR}/
+        if [ -e "${src}/${item}" ]; then
+            cp -rf "${src}/${item}" "${stage_dir}/" || { rm -rf "${stage_dir}"; return 1; }
         fi
     done
+
+    for item in $CODE_ITEMS; do
+        if [ -e "${stage_dir}/${item}" ]; then
+            local target="${PANEL_DIR}/${item}"
+            local old_bak="${PANEL_DIR}/.${item}.deploy_old"
+            rm -rf "${old_bak}"
+            if [ -e "${target}" ]; then
+                mv "${target}" "${old_bak}" || { rm -rf "${stage_dir}"; return 1; }
+            fi
+            if mv "${stage_dir}/${item}" "${target}"; then
+                rm -rf "${old_bak}"
+            else
+                [ -e "${old_bak}" ] && mv "${old_bak}" "${target}"
+                rm -rf "${stage_dir}"
+                return 1
+            fi
+        fi
+    done
+    rm -rf "${stage_dir}"
 
     # 安全地同步更新插件管理器
     if [ -d "${src}/plugins" ]; then

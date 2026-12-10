@@ -26,14 +26,13 @@ TEST_URL = "http://t1.cn/"
 # TEST_URL = "https://www.zzzvps.com/"
 
 
-def writeFile(filename, str):
+def writeFile(filename, content):
     # 写文件内容
     try:
-        fp = open(filename, 'w+')
-        fp.write(str)
-        fp.close()
+        with open(filename, 'w+', encoding='utf-8') as fp:
+            fp.write(content)
         return True
-    except Exception as e:
+    except Exception:
         return False
 
 
@@ -53,7 +52,7 @@ def httpGet__Header(url, headers, timeout=10):
     import urllib.request
     try:
         req = urllib.request.Request(url, headers=headers)
-        response = urllib.request.urlopen(req)
+        response = urllib.request.urlopen(req, timeout=timeout)
         result = response.read().decode('utf-8')
         return result
 
@@ -113,7 +112,7 @@ def httpGet__UA(url, ua, timeout=10):
     headers = {'user-agent': ua}
     try:
         req = urllib.request.Request(url, headers=headers)
-        response = urllib.request.urlopen(req)
+        response = urllib.request.urlopen(req, timeout=timeout)
         result = response.read().decode('utf-8')
         return result
 
@@ -126,7 +125,7 @@ def httpGet__cdn(url, ip, timeout=10):
     headers = {'x-forwarded-for': ip}
     try:
         req = urllib.request.Request(url, headers=headers)
-        response = urllib.request.urlopen(req)
+        response = urllib.request.urlopen(req, timeout=timeout)
         result = response.read().decode('utf-8')
         return result
 

@@ -47,5 +47,18 @@ yf default || true
 
 echo "Container is running. Tailing logs..."
 
-# 5. 挂起进程，保持容器持续运行，同时输出部分错误日志
-tail -f /www/server/yufeng_panel/logs/error.log /www/wwwlogs/*.log 2>/dev/null || sleep infinity
+# 5. 注册优雅退出信号，容器停止时有序关闭面板与数据库，防止数据损坏
+_graceful_stop() {
+    echo "Stopping services gracefully..."
+    [ -f "/etc/init.d/yf" ] && /etc/init.d/yf stop || true
+    [ -f "/etc/init.d/openresty" ] && /etc/init.d/openresty stop || true
+    [ -f "/etc/init.d/php74" ] && /etc/init.d/php74 stop || true
+    [ -f "/etc/init.d/mysql" ] && /etc/init.d/mysql stop || true
+    exit 0
+}
+trap _graceful_stop SIGTERM SIGINT
+
+# 6. 挂起进程，保持容器持续运行，同时输出面板错误日志
+tail -f /www/server/yufeng_panel/logs/panel_error.log /www/wwwlogs/*.log 2>/dev/null &
+wait $! || sleep infinity &
+wait $!

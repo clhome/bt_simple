@@ -124,11 +124,11 @@ def main():
     if pulled_image != original_images:
         flush_print("\n==> 正在恢复原始镜像标签 (Tagging)...")
         tag_proc = subprocess.run(['docker', 'tag', pulled_image, original_images],
-                                  capture_output=True, text=True)
+                                  capture_output=True, text=True, timeout=60)
         if tag_proc.returncode == 0:
             flush_print("-> 标签恢复成功: %s" % original_images)
             rmi_proc = subprocess.run(['docker', 'rmi', pulled_image],
-                                      capture_output=True, text=True)
+                                      capture_output=True, text=True, timeout=60)
             if rmi_proc.returncode == 0:
                 flush_print("-> 清理临时镜像成功: %s" % pulled_image)
             else:

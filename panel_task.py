@@ -118,6 +118,7 @@ def releasePanelTaskSingletonLock():
 # ---------------------------------------------------------------------------------
 _TASK_WAKE_EVENT = threading.Event()      # 唤醒重型任务队列线程
 _WATCHDOG_WAKE_EVENT = threading.Event()  # 唤醒看门狗（restart.pl 等文件型触发）
+_SHUTDOWN_EVENT = threading.Event()       # 优雅退出事件（SIGTERM / SIGINT）
 _WAKE_SIGNAL_ENABLED = False
 
 
@@ -126,8 +127,22 @@ def _on_wake_signal(signum, frame):
     _WATCHDOG_WAKE_EVENT.set()
 
 
+def _on_shutdown_signal(signum, frame):
+    _SHUTDOWN_EVENT.set()
+    _TASK_WAKE_EVENT.set()
+    _WATCHDOG_WAKE_EVENT.set()
+
+
 def setupWakeSignal():
     global _WAKE_SIGNAL_ENABLED
+    # 注册 SIGTERM / SIGINT 优雅退出，确保 finally 清理 PID 文件与单例锁
+    for _sig_name in ('SIGTERM', 'SIGINT'):
+        _sig = getattr(signal, _sig_name, None)
+        if _sig is not None:
+            try:
+                signal.signal(_sig, _on_shutdown_signal)
+            except Exception as _e:
+                _log.debug('[panel_task] 注册退出信号 %s 失败: %s', _sig_name, _e)
     if not hasattr(signal, 'SIGUSR1'):
         _WAKE_SIGNAL_ENABLED = False
         return False
@@ -211,8 +226,8 @@ def execShell(cmdstring, cwd=None, timeout=None, shell=True, task_id=None):
         'shell': shell,
         'bufsize': 0
     }
-    if not yf.isAppleSystem() and os.name != 'nt' and hasattr(os, 'setsid'):
-        sub_kwargs['preexec_fn'] = os.setsid
+    if not yf.isAppleSystem() and os.name != 'nt':
+        sub_kwargs['start_new_session'] = True
 
     sub = subprocess.Popen(cmdstring, **sub_kwargs)
 
@@ -708,7 +723,7 @@ def startPHPVersion(version):
     except Exception as e:
         print('startPHPVersion:',yf.getTracebackInfo())
         yf.writeLog('PHP守护程序', '自动修复异常:'+str(e))
-        return True
+        return False
 
 
 def checkPHPVersion(version):
@@ -1208,21 +1223,26 @@ def panelDbBackup_step():
 
 
 class TaskScheduler:
-    def __init__(self):
+    def __init__(self, wake_event=None):
         self.tasks = []
+        self.wake_event = wake_event if wake_event is not None else _WATCHDOG_WAKE_EVENT
         
-    def add_task(self, func, interval_seconds):
+    def add_task(self, func, interval_seconds, initial_delay=0.0):
         self.tasks.append({
             'func': func,
             'interval': interval_seconds,
-            'next_run': time.time()
+            'next_run': time.time() + max(0.0, float(initial_delay))
         })
         
     def run(self):
-        while True:
+        while not _SHUTDOWN_EVENT.is_set():
+            # 先 clear 再扫描，避免 wait() 之后 clear() 吞掉刚到达的唤醒信号
+            self.wake_event.clear()
             now = time.time()
             next_run_times = []
             for task in self.tasks:
+                if _SHUTDOWN_EVENT.is_set():
+                    break
                 if now >= task['next_run']:
                     try:
                         task['func']()
@@ -1231,28 +1251,26 @@ class TaskScheduler:
                     task['next_run'] = time.time() + task['interval']
                 next_run_times.append(task['next_run'])
 
+            if _SHUTDOWN_EVENT.is_set():
+                break
             # 精确等待到下一个任务到期（上限 30s），取代固定 2s 空转；
             # 收到 SIGUSR1 唤醒信号时立即重新调度（restart.pl 等文件型触发）。
             next_time = min(next_run_times) if next_run_times else time.time() + 30.0
             wait_time = max(0.1, min(next_time - time.time(), 30.0))
-            _WATCHDOG_WAKE_EVENT.wait(timeout=wait_time)
-            _WATCHDOG_WAKE_EVENT.clear()
+            self.wake_event.wait(timeout=wait_time)
 
 def run():
     # 单例互斥排他锁：杜绝双守护进程并发冲突
     if not acquirePanelTaskSingletonLock():
         sys.exit(0)
 
-    # 事件驱动唤醒初始化（SIGUSR1），非 Linux 自动退化为短间隔轮询
+    # 事件驱动唤醒初始化（SIGUSR1）及优雅退出信号（SIGTERM / SIGINT）
     setupWakeSignal()
     writePanelTaskPidFile()
 
-    # 文件型触发（restart.pl / restart_nginx.pl）的检测间隔：
-    # 有信号唤醒时可放宽到 10s（与面板重启倒计时一致，且由 Web 侧主动唤醒），
-    # 否则保持 3s 保证响应。看门狗本身最快也要每 10s 醒来一次（check502）。
     file_check_interval = 10 if _WAKE_SIGNAL_ENABLED else 3
 
-    # 通道 1：高频轻量看门狗与监控调度器（负责毫秒级高频检测与自愈，绝不执行阻塞长任务）
+    # 通道 1：高频轻量看门狗与监控调度器（仅保留毫秒级高频检测与自愈，绝不混入联网或慢速巡检）
     watchdog_scheduler = TaskScheduler()
     watchdog_scheduler.add_task(systemTask_step, 15)
     watchdog_scheduler.add_task(check502Task_step, 10)
@@ -1260,51 +1278,65 @@ def run():
     watchdog_scheduler.add_task(openrestyAutoRestart_step, 86400)
     watchdog_scheduler.add_task(panelPluginStatusCheck_step, 90)
     watchdog_scheduler.add_task(restartPanelService_step, file_check_interval)
-    # 面板自身库备份：与 openrestyAutoRestart_step 同为「每日一次」的长周期任务。
-    # 放在通道 1 是因为 SQLite 在线备份本身很轻（面板库通常几 MB，页级备份毫秒级），
-    # 而通道 2 只执行用户创建的计划任务、不接受内建任务。
-    # TaskScheduler 的首次运行时刻就是启动时刻，因此每次面板任务进程启动都会先落一份
-    # 快照（升级/重启后立刻有回滚点），后续按 PANEL_DB_BACKUP_INTERVAL 节流。
     watchdog_scheduler.add_task(panelDbBackup_step, PANEL_DB_BACKUP_INTERVAL)
-    # PHP 运行时安全基线巡检（P0-2）：每日一次。同为长周期任务，理由同上 ——
-    # 采集本身只读几个版本号（`php -v` / `dpkg-query` / `rpm`，毫秒级），
-    # 但要把结果落快照供首页告警卡片读取，所以放在通道 1 的每日槽位。
-    watchdog_scheduler.add_task(phpSecurityScan_step, PHP_SEC_SCAN_INTERVAL)
-    # php-fpm pool 自愈（listen.mode 等）；只在真改了配置时才重启 FPM
-    watchdog_scheduler.add_task(phpPoolHeal_step, PHP_POOL_HEAL_INTERVAL)
-    # PHP 官方版本索引（12h）：给「已安装的软件」提供「可升级 x.y.z」的判据。
-    watchdog_scheduler.add_task(phpReleaseIndex_step, PHP_RELEASE_INDEX_INTERVAL)
-    # Redis 官方发布索引（12h）：7.2 / 8.2 / 6.2 三个系列各自的当前最新补丁版
-    watchdog_scheduler.add_task(redisReleaseIndex_step, REDIS_RELEASE_INDEX_INTERVAL)
-    # 已装插件服务存活巡检（P2-2）：5 分钟一轮，只读不重启，结果供软件列表告警
-    watchdog_scheduler.add_task(servicePatrol_step, SERVICE_PATROL_INTERVAL)
 
     t_watchdog = threading.Thread(target=watchdog_scheduler.run, name="WatchdogSchedulerThread")
     t_watchdog.daemon = True
     t_watchdog.start()
 
+    # 通道 3：低优先级慢速巡检与外网版本抓取线程（错峰启动，彻底隔离通道 1 看门狗）
+    patrol_wake = threading.Event()
+    patrol_scheduler = TaskScheduler(wake_event=patrol_wake)
+    patrol_scheduler.add_task(phpSecurityScan_step, PHP_SEC_SCAN_INTERVAL, initial_delay=5)
+    patrol_scheduler.add_task(phpPoolHeal_step, PHP_POOL_HEAL_INTERVAL, initial_delay=10)
+    patrol_scheduler.add_task(phpReleaseIndex_step, PHP_RELEASE_INDEX_INTERVAL, initial_delay=15)
+    patrol_scheduler.add_task(redisReleaseIndex_step, REDIS_RELEASE_INDEX_INTERVAL, initial_delay=20)
+    patrol_scheduler.add_task(servicePatrol_step, SERVICE_PATROL_INTERVAL)
+
+    t_patrol = threading.Thread(target=patrol_scheduler.run, name="PatrolSchedulerThread")
+    t_patrol.daemon = True
+    t_patrol.start()
+
     # 通道 2：重型长耗时任务队列执行器（独立线程执行，软件编译安装期间完全不阻塞通道 1 看门狗）
     def heavy_task_worker():
-        while True:
+        while not _SHUTDOWN_EVENT.is_set():
+            _TASK_WAKE_EVENT.clear()
             try:
                 startPanelTask_step()
             except Exception as e:
                 print("heavy_task_worker error:", str(e))
-            # 事件驱动：yf.triggerTask() 发 SIGUSR1 时立即唤醒处理新任务；
-            # 兜底超时防止极端漏唤醒，无信号能力时退回 3s 短轮询。
+            if _SHUTDOWN_EVENT.is_set():
+                break
             idle_timeout = 60.0 if _WAKE_SIGNAL_ENABLED else 3.0
             _TASK_WAKE_EVENT.wait(timeout=idle_timeout)
-            _TASK_WAKE_EVENT.clear()
 
     t_heavy = threading.Thread(target=heavy_task_worker, name="HeavyTaskWorkerThread")
     t_heavy.daemon = True
     t_heavy.start()
 
-    # 保持主线程运行
+    # 主线程定期监控工作线程健康（异常退出即自动拉起），并响应 SIGTERM 优雅退出
     try:
-        while True:
-            time.sleep(86400)
+        while not _SHUTDOWN_EVENT.is_set():
+            _SHUTDOWN_EVENT.wait(timeout=15.0)
+            if _SHUTDOWN_EVENT.is_set():
+                break
+            if not t_watchdog.is_alive():
+                _log.error('[panel_task] WatchdogSchedulerThread 意外退出，正在自动拉起')
+                t_watchdog = threading.Thread(target=watchdog_scheduler.run, name="WatchdogSchedulerThread")
+                t_watchdog.daemon = True
+                t_watchdog.start()
+            if not t_heavy.is_alive():
+                _log.error('[panel_task] HeavyTaskWorkerThread 意外退出，正在自动拉起')
+                t_heavy = threading.Thread(target=heavy_task_worker, name="HeavyTaskWorkerThread")
+                t_heavy.daemon = True
+                t_heavy.start()
+            if not t_patrol.is_alive():
+                _log.error('[panel_task] PatrolSchedulerThread 意外退出，正在自动拉起')
+                t_patrol = threading.Thread(target=patrol_scheduler.run, name="PatrolSchedulerThread")
+                t_patrol.daemon = True
+                t_patrol.start()
     finally:
+        patrol_wake.set()
         removePanelTaskPidFile()
         releasePanelTaskSingletonLock()
 

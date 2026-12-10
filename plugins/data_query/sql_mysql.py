@@ -751,6 +751,12 @@ class nosqlMySQLCtr():
                     return yf.returnData(True, 'ok', result)
             except Exception as qe:
                 mysql_inst.setLastError(str(qe))
+            finally:
+                if hasattr(my_instance, 'close'):
+                    try:
+                        my_instance.close()
+                    except Exception as _ce:
+                        _log.debug('[data_query] 关闭 MySQL 连接失败: %s', _ce)
 
         # 直连受限时：智能回退至本地已添加的数据库元数据与数据目录
         fallback_dbs = mysql_inst._get_fallback_databases(resolved_sid)
@@ -775,18 +781,24 @@ class nosqlMySQLCtr():
                 last_err = mysql_inst.getLastError()
                 return yf.returnData(False, f'无法连接数据库 [{db}]: {last_err}')
 
+            try:
+                sql = "select * from information_schema.tables where table_schema = '" + escape_string(db) + "'"
+                table_list = my_instance.query(sql)
+                if table_list is None:
+                    return yf.returnData(False, '获取表列表失败')
 
-            sql = "select * from information_schema.tables where table_schema = '" + escape_string(db) + "'"
-            table_list = my_instance.query(sql)
-            if table_list is None:
-                return yf.returnData(False, '获取表列表失败')
-
-            rlist = []
-            for x in table_list:
-                rlist.append(x['TABLE_NAME'])
-            result = {}
-            result['list'] = rlist
-            return yf.returnData(True, 'ok', result)
+                rlist = []
+                for x in table_list:
+                    rlist.append(x['TABLE_NAME'])
+                result = {}
+                result['list'] = rlist
+                return yf.returnData(True, 'ok', result)
+            finally:
+                if hasattr(my_instance, 'close'):
+                    try:
+                        my_instance.close()
+                    except Exception as _ce:
+                        _log.debug('[data_query] 关闭 MySQL 连接失败: %s', _ce)
         except Exception as e:
             return yf.returnData(False, '获取表列表发生异常: ' + str(e))
 

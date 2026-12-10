@@ -260,6 +260,8 @@ def execShell(cmdstring, cwd=None, timeout=EXEC_DEFAULT_TIMEOUT, shell=True):
 
     if shell:
         cmdstring_list = cmdstring
+    elif isinstance(cmdstring, (list, tuple)):
+        cmdstring_list = [str(x) for x in cmdstring]
     else:
         cmdstring_list = shlex.split(cmdstring)
     # B602 豁免：execShell 是面板「执行 shell 命令」的核心原语，shell 由调用方决定；
@@ -691,7 +693,8 @@ def writeFile(filename, content, mode='w+', must=False):
             content = content.decode('utf-8', 'replace')
 
         if mode in ('w', 'w+', 'wb', 'wb+'):
-            temp_file = filename + f".tmp.{os.getpid()}_{int(time.time()*1000)}"
+            import threading as _th
+            temp_file = filename + f".tmp.{os.getpid()}_{_th.get_ident()}_{int(time.time()*1000)}"
             try:
                 with open(temp_file, mode, encoding=encoding) as fp:
                     fp.write(content)
@@ -814,26 +817,34 @@ def getClientIp():
     from flask import request
     try:
         remote_ip = (request.remote_addr or '127.0.0.1').replace('::ffff:', '')
-        # 当直接请求来源于本地回环或内网私网反向代理时，安全提取穿透转发头，防误封 127.0.0.1
+        # 仅当直连来源是本机回环或显式配置的受信任反代时，才解析转发头，防止私网直连伪造 XFF
         is_proxy_source = False
         import ipaddress
         try:
             ip_obj = ipaddress.ip_address(remote_ip)
             is_proxy_source = ip_obj.is_loopback or ip_obj.is_private
-        except Exception as _e:
+            if not is_proxy_source:
+                trusted_raw = os.environ.get('YF_TRUSTED_PROXIES', '').strip()
+                if trusted_raw:
+                    for item in trusted_raw.split(','):
+                        item = item.strip()
+                        if not item:
+                            continue
+                        try:
+                            if '/' in item:
+                                if ip_obj in ipaddress.ip_network(item, strict=False):
+                                    is_proxy_source = True
+                                    break
+                            elif ip_obj == ipaddress.ip_address(item):
+                                is_proxy_source = True
+                                break
+                        except ValueError:
+                            continue
+        except Exception:
             if remote_ip in ('127.0.0.1', 'localhost', '::1'):
                 is_proxy_source = True
 
         if is_proxy_source:
-            forwarded = request.headers.get('X-Forwarded-For', '').strip()
-            if forwarded:
-                candidate = forwarded.split(',')[0].strip().replace('::ffff:', '')
-                try:
-                    ipaddress.ip_address(candidate)
-                    return candidate
-                except Exception as _e:
-                    _log.debug('[yf] X-Forwarded-For 非合法 IP，忽略: %s -> %s', candidate, _e)
-
             real_ip = request.headers.get('X-Real-IP', '').strip().replace('::ffff:', '')
             if real_ip:
                 try:
@@ -841,6 +852,24 @@ def getClientIp():
                     return real_ip
                 except Exception as _e:
                     _log.debug('[yf] X-Real-IP 非合法 IP，忽略: %s -> %s', real_ip, _e)
+
+            forwarded = request.headers.get('X-Forwarded-For', '').strip()
+            if forwarded:
+                # 从右向左取可信反代追加的真实客户端 IP，防客户端在左侧伪造任意 IP
+                hops = [h.strip().replace('::ffff:', '') for h in forwarded.split(',') if h.strip()]
+                for candidate in reversed(hops):
+                    try:
+                        c_obj = ipaddress.ip_address(candidate)
+                        if not c_obj.is_loopback:
+                            return candidate
+                    except Exception as _e:
+                        _log.debug('[yf] X-Forwarded-For 非合法 IP，忽略: %s -> %s', candidate, _e)
+                if hops:
+                    try:
+                        ipaddress.ip_address(hops[-1])
+                        return hops[-1]
+                    except Exception as _e:
+                        _log.debug('[yf] X-Forwarded-For 末跳非合法 IP，忽略: %s -> %s', hops[-1], _e)
 
         return remote_ip
     except Exception:

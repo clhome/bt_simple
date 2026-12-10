@@ -211,6 +211,12 @@ class nosqlMongodb():
                 self.__DB_CONN.admin.command('ping')
                 return self.__DB_CONN
             except Exception as e:
+                if self.__DB_CONN is not None:
+                    try:
+                        self.__DB_CONN.close()
+                    except Exception as _ce:
+                        _log.debug('[data_query] 关闭失败的 MongoClient 异常: %s', _ce)
+                    self.__DB_CONN = None
                 self.__DB_ERR = str(e)
                 return False
 
@@ -230,6 +236,12 @@ class nosqlMongodb():
             self.__DB_CONN.admin.command('ping')
             return self.__DB_CONN
         except Exception as e:
+            if self.__DB_CONN is not None:
+                try:
+                    self.__DB_CONN.close()
+                except Exception as _ce:
+                    _log.debug('[data_query] 关闭失败的本地 MongoClient 异常: %s', _ce)
+                self.__DB_CONN = None
             self.__DB_ERR = yf.getTracebackInfo()
         return False
 

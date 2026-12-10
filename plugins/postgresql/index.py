@@ -478,16 +478,15 @@ def initPgPwd():
         cmd_pass = 'su - postgres -c "' + cmd_pass + '"'
     data = yf.execShell(cmd_pass)
 
-    cmd_pass = "echo \"alter user postgres with password '" + pwd + "'\" | "
+    # 通过 stdin 管道传 SQL 给 psql，避免明文密码暴露在命令行参数中
+    import subprocess as _sp
+    _sql_pwd = str(pwd).replace("'", "''")
+    _alter_sql = f"alter user postgres with password '{_sql_pwd}';\n".encode('utf-8')
     if not yf.isAppleSystem():
-        cmd = serverdir + '/bin/psql -d postgres'
-        cmd_pass = cmd_pass + ' ' + pgCmd(cmd)
+        _psql_argv = ['su', '-', 'postgres', '-c', yf.shlexQuote(serverdir + '/bin/psql') + ' -d postgres']
     else:
-        cmd_pass = cmd_pass + serverdir + '/bin/psql -d postgres'
-
-    data = yf.execShell(cmd_pass)
-    # print(cmd_pass)
-    # print(data)
+        _psql_argv = [serverdir + '/bin/psql', '-d', 'postgres']
+    _sp.run(_psql_argv, input=_alter_sql, stdout=_sp.PIPE, stderr=_sp.PIPE, timeout=30)
 
     pSqliteDb('config').where('id=?', (1,)).save('pg_root', (pwd,))
     return True

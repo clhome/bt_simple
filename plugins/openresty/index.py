@@ -719,15 +719,15 @@ def initDreplace():
             exit(0)
 
         sudoPwd = args['pwd']
-        cmd_own = 'chown -R ' + user+':' + user_group + ' ' + ng_exe_bin
-        # 密码来自前端/插件 args，必须 shell 转义：旧写法直接 `echo %s|sudo -S %s`
-        # 拼进 shell，`pwd` 传 `x; touch /tmp/pwned #` 就能以 root 执行任意命令。
-        safe_pwd = yf.shlexQuote(sudoPwd)
-        yf.execShell('echo %s|sudo -S %s' % (safe_pwd, cmd_own))
-        cmd_mod = 'chmod 755 ' + ng_exe_bin
-        yf.execShell('echo %s|sudo -S %s' % (safe_pwd, cmd_mod))
-        cmd_s = 'chmod u+s ' + ng_exe_bin
-        yf.execShell('echo %s|sudo -S %s' % (safe_pwd, cmd_s))
+        # 通过 stdin 管道传递 sudo 密码，禁止将密码拼入命令行参数（防 ps aux 泄露与命令注入）
+        import subprocess as _sp
+        _sudo_input = (str(sudoPwd) + '\n').encode('utf-8')
+        _sp.run(['sudo', '-S', 'chown', '-R', f'{user}:{user_group}', ng_exe_bin],
+                input=_sudo_input, stdout=_sp.PIPE, stderr=_sp.PIPE, timeout=30)
+        _sp.run(['sudo', '-S', 'chmod', '755', ng_exe_bin],
+                input=_sudo_input, stdout=_sp.PIPE, stderr=_sp.PIPE, timeout=30)
+        _sp.run(['sudo', '-S', 'chmod', 'u+s', ng_exe_bin],
+                input=_sudo_input, stdout=_sp.PIPE, stderr=_sp.PIPE, timeout=30)
 
     # systemd
     # /usr/lib/systemd/system

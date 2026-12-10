@@ -159,19 +159,25 @@ def getSystemVersion():
 
     redhat_series = '/etc/redhat-release'
     if os.path.exists(redhat_series):
-        version = yf.readFile('/etc/redhat-release')
-        version = version.replace('release ', '').strip()
-
-        arch_ver = yf.execShell("arch")
-        return version + " (" + arch_ver[0].strip() + ")"
+        version = (yf.readFile('/etc/redhat-release') or '').replace('release ', '').strip()
+        import platform
+        arch_str = platform.machine() or yf.execShell("arch")[0].strip()
+        return version + " (" + arch_str + ")"
 
     os_series = '/etc/os-release'
     if os.path.exists(os_series):
-        version = yf.execShell(
-            "cat /etc/*-release | grep PRETTY_NAME | awk -F = '{print $2}' | awk -F '\"' '{print $2}'")
-
-        arch_ver = yf.execShell("arch")
-        return version[0].strip() + " (" + arch_ver[0].strip() + ")"
+        import platform
+        pretty = ''
+        raw = yf.readFile(os_series) or ''
+        for line in raw.splitlines():
+            if line.startswith('PRETTY_NAME='):
+                pretty = line.split('=', 1)[1].strip().strip('"').strip("'")
+                break
+        if not pretty:
+            pretty = yf.execShell(
+                "cat /etc/*-release | grep PRETTY_NAME | awk -F = '{print $2}' | awk -F '\"' '{print $2}'")[0].strip()
+        arch_str = platform.machine() or yf.execShell("arch")[0].strip()
+        return pretty + " (" + arch_str + ")"
 
 
 # ---------------------------------------------------------------------------
@@ -247,10 +253,25 @@ def getBootTime():
     running_prefix = _t('index.running_prefix', '已运行: ')
     return f"{running_prefix}{boot_time_str}"
 
+_CPU_PHYSICAL_NUM_CACHE = None
+
+
+def _getPhysicalCpuNum():
+    global _CPU_PHYSICAL_NUM_CACHE
+    if _CPU_PHYSICAL_NUM_CACHE is not None:
+        return _CPU_PHYSICAL_NUM_CACHE
+    num = 0
+    if os.path.exists('/proc/cpuinfo'):
+        c_tmp = yf.readFile('/proc/cpuinfo') or ''
+        d_tmp = re.findall("physical id.+", c_tmp)
+        num = len(set(d_tmp))
+    _CPU_PHYSICAL_NUM_CACHE = num
+    return num
+
+
 def getCpuInfo(interval=None):
     # 取CPU信息
     cpuCount = psutil.cpu_count()
-    cpuLogicalNum = psutil.cpu_count(logical=False)
     
     # 极简与高性能重构：一次性非阻塞获取所有核心的使用率百分比
     used_all = psutil.cpu_percent(interval=interval, percpu=True)
@@ -261,12 +282,7 @@ def getCpuInfo(interval=None):
     else:
         used = 0.0
         
-    cpuLogicalNum = 0
-    if os.path.exists('/proc/cpuinfo'):
-        c_tmp = yf.readFile('/proc/cpuinfo')
-        d_tmp = re.findall("physical id.+", c_tmp)
-        cpuLogicalNum = len(set(d_tmp))
-
+    cpuLogicalNum = _getPhysicalCpuNum()
     cpu_name = yf.getCpuType() + " * {}".format(cpuLogicalNum)
     return used, cpuCount, used_all, cpu_name, cpuCount, cpuLogicalNum
 

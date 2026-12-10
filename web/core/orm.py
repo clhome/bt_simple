@@ -69,12 +69,22 @@ class SimpleMySQLPool:
         except queue.Empty:
             log.debug('[orm] 连接池为空，将新建连接')
 
+        can_create = False
         with self.lock:
             if self.created_count < self.max_connections:
+                self.created_count += 1
+                can_create = True
+        if can_create:
+            try:
                 conn = create_fn()
                 if conn:
-                    self.created_count += 1
                     return conn
+            except Exception:
+                with self.lock:
+                    self.created_count -= 1
+                raise
+            with self.lock:
+                self.created_count -= 1
 
         try:
             conn = self.pool.get(timeout=10)

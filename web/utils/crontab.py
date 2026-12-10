@@ -257,7 +257,7 @@ class crontab(object):
 
     def cronLog(self, cron_id):
         data = thisdb.getCrond(cron_id)
-        if data is None:
+        if data is None or not _cron_safe_name(data.get('echo')):
             return yf.returnData(False, 'common.param_error')
         log_file = yf.getServerDir() + '/cron/' + data['echo'] + '.log'
         if not os.path.exists(log_file):
@@ -789,7 +789,7 @@ class crontab(object):
 
     def delete(self, tid):
         data = thisdb.getCrond(tid)
-        if data is None:
+        if data is None or not _cron_safe_name(data.get('echo')):
             return yf.returnData(False, 'common.param_error')
         if not self.removeForCrond(data['echo']):
             return yf.returnData(False, 'crontab.py_msg_9b5111')
@@ -819,7 +819,7 @@ class crontab(object):
     def delLogs(self,cron_id):
         try:
             data = thisdb.getCrond(cron_id)
-            if data is None:
+            if data is None or not _cron_safe_name(data.get('echo')):
                 return yf.returnData(False, 'common.param_error')
             log_file = yf.getServerDir() + '/cron/' + data['echo'] + '.log'
             if os.path.exists(log_file):

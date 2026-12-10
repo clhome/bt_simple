@@ -234,9 +234,9 @@ def get_cache_backend():
         cache_dir = os.path.join(tempfile.gettempdir(), 'yf_flask_cache')
         os.makedirs(cache_dir, exist_ok=True)
 
-    # 目录上限按资源评分收缩：低配 64MB，高配 512MB
+    # 缓存条目上限按资源评分收缩（FileSystemCache CACHE_THRESHOLD 单位为条目数，非 MB）
     score = _score_for_override()
-    threshold = _lerp(64, 512, score)
+    threshold = _lerp(256, 2048, score)
     return {'CACHE_TYPE': 'FileSystemCache',
             'CACHE_DIR': cache_dir,
             'CACHE_DEFAULT_TIMEOUT': 600,
@@ -327,5 +327,5 @@ def describe():
         info['profile'], info['cpu'], info['mem_mb'], info['score'],
         '/'.join(algos), level, min_size,
         get_i18n_cache_size(),
-        get_sqlite_pragmas()[2][1],
+        get_sqlite_pragmas()[1][1],
         get_make_jobs())

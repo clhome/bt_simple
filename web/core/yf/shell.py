@@ -139,7 +139,7 @@ def checkBinExist(name):
     import shutil
     if shutil.which(name):
         return True
-    d = execShell('which ' + name)
+    d = execShell(['which', str(name)], shell=False)
     if d[0] != '':
         return True
     return False
@@ -149,9 +149,10 @@ def shlex_quote(arg):
     return shlex.quote(arg)
 
 
-def createLinuxUser(user, group):
-    execShell("groupadd {}".format(group))
-    execShell('useradd -s /sbin/nologin -g {} {}'.format(user, group))
+def createLinuxUser(user, group=None):
+    grp = group or user
+    execShell(['groupadd', str(grp)], shell=False)
+    execShell(['useradd', '-s', '/sbin/nologin', '-g', str(grp), str(user)], shell=False)
     return True
 
 
@@ -164,23 +165,30 @@ def setOwn(filename, user, group=None):
         return False
     from pwd import getpwnam
     try:
+        from grp import getgrnam
+    except ImportError:
+        getgrnam = None
+    try:
         user_info = getpwnam(user)
-        user = user_info.pw_uid
-        if group:
-            user_info = getpwnam(group)
-        group = user_info.pw_gid
+        uid = user_info.pw_uid
+        if group and getgrnam is not None:
+            gid = getgrnam(group).gr_gid
+        elif group:
+            gid = getpwnam(group).pw_gid
+        else:
+            gid = user_info.pw_gid
     except Exception as _e:
         if user == 'www':
-            createLinuxUser(user)
+            createLinuxUser(user, group or 'www')
         # 如果指定用户或组不存在，则使用www
         try:
             user_info = getpwnam('www')
         except Exception as _e:
-            createLinuxUser(user)
+            createLinuxUser('www', 'www')
             user_info = getpwnam('www')
-        user = user_info.pw_uid
-        group = user_info.pw_gid
-    os.chown(filename, user, group)
+        uid = user_info.pw_uid
+        gid = user_info.pw_gid
+    os.chown(filename, uid, gid)
     return True
 
 
@@ -207,13 +215,17 @@ def checkPort(port):
 # 检查端口是否占用
 def isOpenPort(port):
     import socket
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    try:
-        s.connect(('127.0.0.1', int(port)))
-        s.shutdown(2)
-        return True
-    except Exception as e:
-        return False
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(2.0)
+        try:
+            s.connect(('127.0.0.1', int(port)))
+            try:
+                s.shutdown(2)
+            except Exception as _e:
+                _log.debug('[shell] isOpenPort shutdown 忽略: %s', _e)
+            return True
+        except Exception:
+            return False
 
 
     
@@ -224,11 +236,11 @@ def buildSoftLink(src, dst, force=False):
     if not os.path.exists(src):
         return False
 
-    if os.path.exists(dst) and force:
+    if (os.path.exists(dst) or os.path.islink(dst)) and force:
         os.remove(dst)
 
-    if not os.path.exists(dst):
-        execShell('ln -sf "' + src + '" "' + dst + '"')
+    if not os.path.exists(dst) and not os.path.islink(dst):
+        os.symlink(src, dst)
         return True
     return False
 

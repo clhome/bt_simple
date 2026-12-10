@@ -468,6 +468,18 @@ def testConnection(args=None):
     if not host:
         return yf.returnData(False, "请输入主机地址/IP！")
 
+    # 拦截常见云元数据服务地址，防止数据库连通性探测被滥用于 SSRF
+    _meta_hosts = {'169.254.169.254', '100.100.100.200', 'fd00:ec2::254', 'metadata.google.internal', 'metadata'}
+    if host.lower() in _meta_hosts:
+        return yf.returnData(False, "禁止探测云元数据或受保护地址！")
+    try:
+        _resolved = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        for _fam, _st, _pr, _cn, _sa in _resolved:
+            if _sa[0] in _meta_hosts:
+                return yf.returnData(False, "禁止探测云元数据或受保护地址！")
+    except Exception as _e:
+        _log.debug('[data_query] testConnection DNS 预检忽略: %s', _e)
+
     t_start = time.time()
 
     # 1. 优先进行基础 Socket 端口连通探测（超时 3 秒）
@@ -483,6 +495,7 @@ def testConnection(args=None):
     # 2. 协议层深度握手与认证校验
     try:
         if db_type == 'mysql':
+            conn = None
             try:
                 import pymysql
                 conn = pymysql.connect(
@@ -497,13 +510,18 @@ def testConnection(args=None):
                 with conn.cursor() as cur:
                     cur.execute("SELECT VERSION();")
                     ver = cur.fetchone()
-                conn.close()
                 ver_str = ver[0] if ver else ""
                 return yf.returnData(True, f"连接成功！(耗时 {latency}ms, MySQL 版本: {ver_str})", {'latency': latency, 'version': ver_str})
             except ImportError:
                 return yf.returnData(True, f"TCP网络畅通 (耗时 {latency}ms)，系统未安装 pymysql 驱动", {'latency': latency})
             except Exception as me:
                 return yf.returnData(False, f"MySQL认证或握手失败: {str(me)}")
+            finally:
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except Exception as _e:
+                        _log.debug('[data_query] 关闭 MySQL 测试连接失败: %s', _e)
 
         elif db_type == 'postgresql':
             try:

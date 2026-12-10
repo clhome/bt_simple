@@ -61,14 +61,31 @@ class ssh_terminal(object):
 
     __ssh_list = {}
     __ssh_last_request_time = {}
+    __session_resources = {}
 
     # lock
     _instance_lock = threading.Lock()
 
     def __init__(self):
         self.__debug_file = yf.getPanelDir()+ '/logs/ssh_terminal.log'
-        ht = threading.Thread(target=self.heartbeat)
+        ht = threading.Thread(target=self.heartbeat, daemon=True)
         ht.start()
+
+    def closeSession(self, sid):
+        """安全关闭指定 sid 的 SSH channel 与底层 Transport/SSHClient，防止资源泄漏。"""
+        cur_ssh = self.__ssh_list.pop(sid, None)
+        self.__ssh_last_request_time.pop(sid, None)
+        res = self.__session_resources.pop(sid, None)
+        if cur_ssh is not None:
+            try:
+                cur_ssh.close()
+            except Exception as _e:
+                _log.debug('[ssh_terminal] 关闭 SSH channel 失败: %s', _e)
+        if res is not None:
+            try:
+                res.close()
+            except Exception as _e:
+                _log.debug('[ssh_terminal] 关闭 SSH 底层连接失败: %s', _e)
 
     @classmethod
     def instance(cls, *args, **kwargs):
@@ -269,6 +286,7 @@ class ssh_terminal(object):
                 self.__port = 22
 
             self.setSshdConfig(True)
+            sock = None
             num = 0
             while num < 5:
                 num += 1
@@ -282,6 +300,12 @@ class ssh_terminal(object):
                     sock.connect((self.__host, self.__port))
                     break
                 except Exception as e:
+                    if sock is not None:
+                        try:
+                            sock.close()
+                        except Exception as _se:
+                            _log.debug('[ssh_terminal] 关闭失败 socket 异常: %s', _se)
+                        sock = None
                     if num == 5:
                         self.setSshdConfig(True)
                         self.debug('重试连接失败,{}'.format(e))
@@ -289,47 +313,53 @@ class ssh_terminal(object):
                     else:
                         time.sleep(0.2)
 
-            self.__tp = paramiko.Transport(sock)
+            tp = paramiko.Transport(sock)
+            self.__tp = tp
             try:
-                self.__tp.start_client()
-                self.__tp.banner_timeout = 60
+                tp.start_client()
+                tp.banner_timeout = 60
                 if not self.__pass and not self.__pkey:
+                    tp.close()
                     return self.returnMsg(False, 'ssh.py_msg_cab13e', self.__host, self.__port)
 
                 if self.__pkey != '' and self.__type != '0':
                     self.debug('正在认证私钥')
                     p_file = StringIO(str(self.__pkey.replace('\\n', '\n')))
+                    key_pwd = self.__key_passwd if self.__key_passwd else None
                     try:
                         p_file.seek(0)
-                        pkey = paramiko.RSAKey.from_private_key(p_file)
+                        pkey = paramiko.RSAKey.from_private_key(p_file, password=key_pwd)
                     except Exception as _e:
                         try:
                             p_file.seek(0)  # 重置游标
                             pkey = paramiko.Ed25519Key.from_private_key(
-                                p_file)
+                                p_file, password=key_pwd)
                         except Exception as _e:
                             try:
                                 p_file.seek(0)
-                                pkey = paramiko.ECDSAKey.from_private_key(p_file)
+                                pkey = paramiko.ECDSAKey.from_private_key(p_file, password=key_pwd)
                             except Exception as _e:
                                 p_file.seek(0)
-                                pkey = paramiko.DSSKey.from_private_key(p_file)
+                                pkey = paramiko.DSSKey.from_private_key(p_file, password=key_pwd)
 
-                    self.__tp.auth_publickey(username=self.__user, key=pkey)
+                    tp.auth_publickey(username=self.__user, key=pkey)
                 else:
                     try:
-                        self.__tp.auth_none(self.__user)
+                        tp.auth_none(self.__user)
                     except Exception as e:
                         e = str(e)
                         if e.find('keyboard-interactive') >= 0:
-                            self._auth_interactive()
+                            tp.auth_interactive(self.__user, lambda t, i, p: [self.__pass or '' for _ in p])
                         else:
                             self.debug('正在认证密码')
-                            self.__tp.auth_password(
+                            tp.auth_password(
                                 username=self.__user, password=self.__pass)
             except Exception as e:
                 self.setSshdConfig(True)
-                self.__tp.close()
+                try:
+                    tp.close()
+                except Exception as _te:
+                    _log.debug('[ssh_terminal] 关闭失败 Transport 异常: %s', _te)
                 e = str(e)
                 if e.find('Authentication timeout') != -1:
                     self.debug("认证超时{}".format(e))
@@ -357,11 +387,14 @@ class ssh_terminal(object):
 
             self.debug('认证成功，正在构建会话通道')
 
-            ssh = self.__tp.open_session()
+            ssh = tp.open_session()
             ssh.update_environment({'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8'})
             ssh.get_pty(term='xterm', width=100, height=34)
             ssh.invoke_shell()
+            ssh.setblocking(0)
+            self.closeSession(sid)
             self.__ssh_list[sid] = ssh
+            self.__session_resources[sid] = tp
             yf.writeLog(self.__log_type, '成功登录到SSH服务器 [{}:{}]'.format(
                 self.__host, self.__port))
             self.debug('通道已构建')
@@ -468,32 +501,26 @@ class ssh_terminal(object):
         return emit('server_reconnect', {'data': 'ok'})
 
     def heartbeat(self):
-        # limit_cos = 10
         while True:
             time.sleep(3)
-            cur_time = time.time()
-            for x in list(self.__ssh_list.keys()):
-                if x not in self.__ssh_last_request_time:
-                    continue
-                ssh_last_time = self.__ssh_last_request_time[x]
-                sid_off_cos = cur_time - ssh_last_time
-
-                # print("heartbeat off cos :", x, sid_off_cos)
-                if sid_off_cos > 180:
-                    cur_ssh = self.__ssh_list[x]
-                    if not cur_ssh:
-                        del(self.__ssh_list[x])
-                        del(self.__ssh_last_request_time[x])
+            try:
+                cur_time = time.time()
+                for x in list(self.__ssh_list.keys()):
+                    if x not in self.__ssh_last_request_time:
                         continue
-
-                    if cur_ssh.exit_status_ready():
-                        del(self.__ssh_list[x])
-                        del(self.__ssh_last_request_time[x])
-                        continue
-
-                    cur_ssh.send("exit\r\n")
-                    del(self.__ssh_list[x])
-                    del(self.__ssh_last_request_time[x])
+                    ssh_last_time = self.__ssh_last_request_time[x]
+                    sid_off_cos = cur_time - ssh_last_time
+                    if sid_off_cos > 180:
+                        cur_ssh = self.__ssh_list.get(x)
+                        if cur_ssh is not None:
+                            try:
+                                if not cur_ssh.exit_status_ready():
+                                    cur_ssh.send("exit\r\n")
+                            except Exception as _he:
+                                _log.debug('[ssh_terminal] heartbeat 发送 exit 失败: %s', _he)
+                        self.closeSession(x)
+            except Exception as _e:
+                _log.debug('[ssh_terminal] heartbeat 巡检异常: %s', _e)
 
     def run(self, sid, info):
         self.__sid = sid
