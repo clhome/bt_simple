@@ -66,7 +66,7 @@ class TestDockerLoadingAnimation(unittest.TestCase):
         self.assertIn('id="btn_refresh_image"', js, "Image refresh button must have id 'btn_refresh_image'")
 
         # 检查初始化加载过场
-        self.assertIn("dockerTableLoadingHtml(5, pt('正在获取容器列表，请稍候...'))", js)
+        self.assertIn("dockerTableLoadingHtml(6, pt('正在获取容器列表，请稍候...'))", js)
         self.assertIn("dockerTableLoadingHtml(6, pt('正在获取镜像列表，请稍候...'))", js)
 
         # 检查刷新时的动画与防连击
@@ -75,7 +75,7 @@ class TestDockerLoadingAnimation(unittest.TestCase):
         self.assertIn("curReqId !== _dockerImageReqId", js, "Must guard against image race condition")
 
         # 检查空状态处理
-        self.assertIn("dockerTableEmptyHtml(5, pt('暂无容器数据'))", js)
+        self.assertIn("dockerTableEmptyHtml(6, pt('暂无容器数据'))", js)
         self.assertIn("dockerTableEmptyHtml(6, pt('暂无镜像数据'))", js)
 
     def test_05_js_syntax_validation(self):

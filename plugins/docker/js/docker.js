@@ -27,6 +27,125 @@ function dockerJsArg(v) {
 
 var _dockerConReqId = 0;
 var _dockerImageReqId = 0;
+window.docker_con_stats = {};
+
+function dockerFormatBytes(val) {
+    if (val === null || val === undefined || val === '' || isNaN(Number(val))) {
+        return '-';
+    }
+    var n = Number(val);
+    if (n < 0) return '-';
+    if (typeof toSize === 'function') {
+        return toSize(n);
+    }
+    return n + ' B';
+}
+
+function dockerBuildResTooltip(st, isRunning) {
+    if (!st) {
+        return pt('正在采集...');
+    }
+    var cpuText = (isRunning && st.cpu_perc) ? st.cpu_perc : '-';
+    var memText = '-';
+    if (isRunning && st.mem_usage) {
+        memText = st.mem_usage + (st.mem_perc ? (' (' + st.mem_perc + ')') : '');
+    } else if (isRunning && st.mem_used) {
+        memText = st.mem_used;
+    }
+    var lines = [
+        'CPU: ' + cpuText,
+        pt('内存') + ': ' + memText,
+        pt('可写层') + ': ' + dockerFormatBytes(st.size_rw),
+        pt('虚拟大小') + ': ' + dockerFormatBytes(st.size_root_fs),
+        pt('日志大小') + ': ' + dockerFormatBytes(st.log_size)
+    ];
+    return lines.join('\n');
+}
+
+function dockerBuildResCellHtml(st, isRunning) {
+    if (!st) {
+        return '<span class="docker-res-muted">' + dockerEsc(pt('正在采集...')) + '</span>';
+    }
+    var cpuText = (isRunning && st.cpu_perc) ? st.cpu_perc : '-';
+    var memText = (isRunning && st.mem_used) ? st.mem_used : '-';
+    var diskText = dockerFormatBytes(st.size_rw);
+    return '<span class="docker-res-line">' +
+            'CPU <span class="docker-res-val">' + dockerEsc(cpuText) + '</span>' +
+            '<span class="docker-res-sep">|</span>' +
+            dockerEsc(pt('内存')) + ' <span class="docker-res-val">' + dockerEsc(memText) + '</span>' +
+        '</span>' +
+        '<span class="docker-res-line">' +
+            dockerEsc(pt('硬盘')) + ' <span class="docker-res-val">' + dockerEsc(diskText) + '</span>' +
+        '</span>';
+}
+
+function dockerBuildDetailResHtml(st, isRunning) {
+    if (!st) {
+        return '<span class="docker-res-muted">' + dockerEsc(pt('正在采集...')) + '</span>';
+    }
+    var cpuText = (isRunning && st.cpu_perc) ? st.cpu_perc : '-';
+    var memText = '-';
+    if (isRunning && st.mem_usage) {
+        memText = st.mem_usage + (st.mem_perc ? (' (' + st.mem_perc + ')') : '');
+    } else if (isRunning && st.mem_used) {
+        memText = st.mem_used;
+    }
+    var items = [
+        { k: 'CPU', v: cpuText },
+        { k: pt('内存'), v: memText },
+        { k: pt('可写层'), v: dockerFormatBytes(st.size_rw) },
+        { k: pt('虚拟大小'), v: dockerFormatBytes(st.size_root_fs) },
+        { k: pt('日志大小'), v: dockerFormatBytes(st.log_size) }
+    ];
+    if (isRunning && st.net_io) {
+        items.push({ k: pt('网络 I/O'), v: st.net_io });
+    }
+    if (isRunning && st.block_io) {
+        items.push({ k: pt('磁盘 I/O'), v: st.block_io });
+    }
+    var html = '<div class="docker-detail-res-grid">';
+    for (var i = 0; i < items.length; i++) {
+        html += '<span class="docker-detail-res-item">' + dockerEsc(items[i].k) + ':<strong>' + dockerEsc(items[i].v) + '</strong></span>';
+    }
+    html += '</div>';
+    return html;
+}
+
+function dockerApplyConStats(statsMap) {
+    window.docker_con_stats = statsMap || {};
+    $('#docker_con_table tbody td.docker-res-cell').each(function() {
+        var $cell = $(this);
+        var cid = $cell.attr('data-con-id') || '';
+        var isRunning = $cell.attr('data-running') === '1';
+        var st = window.docker_con_stats[cid] || window.docker_con_stats[cid.substring(0, 12)] || {};
+        $cell.html(dockerBuildResCellHtml(st, isRunning));
+        $cell.attr('title', dockerBuildResTooltip(st, isRunning));
+    });
+    var $detailBox = $('#docker_detail_res_box');
+    if ($detailBox.length) {
+        var dCid = $detailBox.attr('data-con-id') || '';
+        var dRunning = $detailBox.attr('data-running') === '1';
+        var dSt = window.docker_con_stats[dCid] || window.docker_con_stats[dCid.substring(0, 12)] || {};
+        $detailBox.html(dockerBuildDetailResHtml(dSt, dRunning));
+    }
+}
+
+function dockerLoadConStats(reqId) {
+    api.post('con_stats', '', {}, function(rdata) {
+        if (reqId !== _dockerConReqId) return;
+        var parsed = null;
+        try {
+            parsed = typeof rdata.data === 'string' ? JSON.parse(rdata.data) : rdata.data;
+        } catch(e) {
+            parsed = rdata;
+        }
+        if (parsed && parsed.status && parsed.data && typeof parsed.data === 'object') {
+            dockerApplyConStats(parsed.data);
+        } else {
+            dockerApplyConStats({});
+        }
+    });
+}
 
 function dockerTableLoadingHtml(colspan, text) {
     var msg = text || pt('正在获取数据，请稍候...');
@@ -213,12 +332,13 @@ function execCon(Hostname) {
 
 function dockerConListRender(isRefresh) {
     var curReqId = ++_dockerConReqId;
+    window.docker_con_stats = {};
     var $btn = $('#btn_refresh_con');
     if (isRefresh || isRefresh === undefined) {
         if ($btn.length) {
             $btn.prop('disabled', true).html('<i class="glyphicon glyphicon-refresh glyphicon-spin" style="margin-right: 4px;"></i>' + pt('刷新'));
         }
-        $('#docker_con_table tbody, #con_list tbody').html(dockerTableLoadingHtml(5, pt('正在获取容器列表，请稍候...')));
+        $('#docker_con_table tbody, #con_list tbody').html(dockerTableLoadingHtml(6, pt('正在获取容器列表，请稍候...')));
     }
 
     api.post('con_list', '', {}, function(rdata) {
@@ -241,9 +361,9 @@ function dockerConListRender(isRefresh) {
             var errMsg = (parsed && parsed.msg) ? parsed.msg : pt('获取失败');
             layer.msg(errMsg, { icon: 2, time: 2000 });
             if ($tableBody.length) {
-                $tableBody.html('<tr><td colspan="5" class="text-center" style="padding: 40px 0; color: #ef4444;">' +
+                $tableBody.html('<tr><td colspan="6" class="text-center" style="padding: 40px 0; color: #ef4444;">' +
                     '<span class="glyphicon glyphicon-exclamation-sign" style="font-size: 24px; margin-bottom: 8px; display: block;"></span>' +
-                    '<span>' + errMsg + '</span><br>' +
+                    '<span>' + dockerEsc(errMsg) + '</span><br>' +
                     '<button onclick="dockerConListRender(true);" class="btn btn-default btn-xs" style="margin-top: 10px;">' + pt('点击重试') + '</button>' +
                 '</td></tr>');
             }
@@ -256,42 +376,48 @@ function dockerConListRender(isRefresh) {
 
         if (rlist.length === 0) {
             if ($tableBody.length) {
-                $tableBody.html(dockerTableEmptyHtml(5, pt('暂无容器数据')));
+                $tableBody.html(dockerTableEmptyHtml(6, pt('暂无容器数据')));
             }
             return;
         }
 
         for (var i = 0; i < rlist.length; i++) {
-            var docker_status = 'stop';
-            var status = '<span class="glyphicon glyphicon-pause" style="color:red;font-size:12px"></span>';
-            if (rlist[i]['State'] && rlist[i]['State']['Status'] == 'running') {
-                docker_status = 'start';
-                status = '<span class="glyphicon glyphicon-play" style="color:#20a53a;font-size:12px"></span>';
-            }
+            var isRunning = Boolean(rlist[i]['State'] && rlist[i]['State']['Status'] == 'running');
+            var docker_status = isRunning ? 'start' : 'stop';
+            var status = isRunning
+                ? '<span class="glyphicon glyphicon-play" style="color:#20a53a;font-size:12px"></span>'
+                : '<span class="glyphicon glyphicon-pause" style="color:red;font-size:12px"></span>';
+
+            var conId = rlist[i]['Id'] || '';
+            var conNameEsc = dockerEsc(rlist[i]['Name'] ? rlist[i]['Name'].substring(1) : '-');
+            var conImageEsc = dockerEsc(rlist[i]['Config'] ? rlist[i]['Config']['Image'] : '-');
 
             var op = '';
-            op += '<a href="javascript:;" onclick="conDetails(\'' + dockerJsArg(rlist[i]['Id']) + '\')" class="btlink">' + pt('详情') + '</a> | ';
+            op += '<a href="javascript:;" onclick="conDetails(\'' + dockerJsArg(conId) + '\')" class="btlink">' + pt('详情') + '</a> | ';
             op += '<a href="javascript:;" onclick="execCon(\'' + dockerJsArg(rlist[i]['Config'] ? rlist[i]['Config']['Hostname'] : '') + '\')" class="btlink">' + pt('终端') + '</a> | ';
-            op += '<a href="javascript:;" onclick="logsCon(\'' + dockerJsArg(rlist[i]['Id']) + '\')" class="btlink">' + pt('日志') + '</a> | ';
+            op += '<a href="javascript:;" onclick="logsCon(\'' + dockerJsArg(conId) + '\')" class="btlink">' + pt('日志') + '</a> | ';
             op += '<a href="javascript:;" onclick="deleteCon(\'' + dockerJsArg(rlist[i]['Config'] ? rlist[i]['Config']['Hostname'] : '') + '\')" class="btlink">' + pt('删除') + '</a>';
 
             list += '<tr>';
-            list += '<td>' + dockerEsc(rlist[i]['Name'] ? rlist[i]['Name'].substring(1) : '-') + '</td>';
-            list += '<td>' + dockerEsc(rlist[i]['Config'] ? rlist[i]['Config']['Image'] : '-') + '</td>';
-            list += '<td>' + dockerEsc(getFormatTime(rlist[i]['Created'])) + '</td>';
+            list += '<td><span class="docker-ellipsis" title="' + conNameEsc + '">' + conNameEsc + '</span></td>';
+            list += '<td><span class="docker-ellipsis docker-ellipsis-img" title="' + conImageEsc + '">' + conImageEsc + '</span></td>';
+            list += '<td style="white-space:nowrap;">' + dockerEsc(getFormatTime(rlist[i]['Created'])) + '</td>';
+            list += '<td class="docker-res-cell" data-con-id="' + dockerEsc(conId) + '" data-running="' + (isRunning ? '1' : '0') + '">' + dockerBuildResCellHtml(null, isRunning) + '</td>';
 
             if (docker_status == 'start') {
                 list += '<td style="cursor:pointer;" align="center" onclick="stopCon(\'' + dockerJsArg(rlist[i]['Config'] ? rlist[i]['Config']['Hostname'] : '') + '\')">' + status + '</td>';
             } else {
                 list += '<td style="cursor:pointer;" align="center" onclick="startCon(\'' + dockerJsArg(rlist[i]['Config'] ? rlist[i]['Config']['Hostname'] : '') + '\')">' + status + '</td>';
             }
-            list += '<td class="text-right">' + op + '</td>';
+            list += '<td class="text-right" style="white-space:nowrap;">' + op + '</td>';
             list += '</tr>';
         }
 
         if ($tableBody.length) {
             $tableBody.addClass('docker-table-fadein').html(list);
         }
+        // 列表渲染完成后异步采集 CPU/内存/硬盘占用，不阻塞首屏
+        dockerLoadConStats(curReqId);
     });
 }
 
@@ -597,9 +723,10 @@ function dockerConList() {
                     <th>' + pt('名称') + '</th>\
                     <th>' + pt('镜像') + '</th>\
                     <th>' + pt('创建时间') + '</th>\
+                    <th>' + pt('资源占用') + '</th>\
                     <th>' + pt('状态') + '</th>\
                     <th style="text-align:right;">' + pt('操作') + '</th></tr></thead>\
-                    <tbody>' + dockerTableLoadingHtml(5, pt('正在获取容器列表，请稍候...')) + '</tbody></table>\
+                    <tbody>' + dockerTableLoadingHtml(6, pt('正在获取容器列表，请稍候...')) + '</tbody></table>\
                 </div>\
             </div>\
         </div>';
@@ -1545,6 +1672,8 @@ function conDetails(id) {
     // Resources
     var memStr = (con.HostConfig.Memory > 0) ? (con.HostConfig.Memory / 1024 / 1024).toFixed(0) + ' MB' : pt('不限制');
     var cpuStr = (con.HostConfig.CpuShares > 0) ? con.HostConfig.CpuShares : pt('默认');
+    var detailRunning = Boolean(con.State && con.State.Status == 'running');
+    var detailStats = (window.docker_con_stats && (window.docker_con_stats[con.Id] || window.docker_con_stats[con.Id.substring(0, 12)])) || null;
     
     // Command / Entrypoint
     var cmdStr = (con.Config.Cmd && con.Config.Cmd.length > 0) ? con.Config.Cmd.join(' ') : '';
@@ -1567,6 +1696,7 @@ function conDetails(id) {
             '<span class="label label-success" style="font-size:13px; padding:6px 12px; display:inline-block; border-radius:4px; margin-right:15px;"><i class="glyphicon glyphicon-tasks" style="margin-right:5px;"></i>' + pt('内存限制:') + ' ' + memStr + '</span>' +
             '<span class="label label-info" style="font-size:13px; padding:6px 12px; display:inline-block; border-radius:4px;"><i class="glyphicon glyphicon-dashboard" style="margin-right:5px;"></i>' + pt('CPU配额:') + ' ' + cpuStr + '</span>' +
         '</td></tr>' +
+        '<tr><th>' + pt('资源占用') + '</th><td id="docker_detail_res_box" data-con-id="' + dockerEsc(con.Id) + '" data-running="' + (detailRunning ? '1' : '0') + '">' + dockerBuildDetailResHtml(detailStats, detailRunning) + '</td></tr>' +
         '<tr><th>' + pt('端口映射') + '</th><td><ul class="con-ul">' + portsHtml + '</ul></td></tr>' +
         '<tr><th>' + pt('目录挂载') + '</th><td><ul class="con-ul">' + mountsHtml + '</ul><div style="margin-top:8px;font-size:12px;color:#999;line-height:1.5;">' + pt('* 提示：此处展示了 Docker 底层全部真实挂载。出现的') + ' <code>/var/lib/docker/volumes/...</code> ' + pt('(匿名卷) 或') + ' <code>/sys/...</code> ' + pt('是由于镜像原生要求或容器特权自动生成的挂载，并非错误。') + '</div></td></tr>' +
         '</table>' +

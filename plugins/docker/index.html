@@ -138,6 +138,57 @@
     display: inline-block;
     animation: dockerSpin 0.75s linear infinite;
 }
+
+/* 容器列表资源占用紧凑列与详情资源面板 */
+.docker-ellipsis {
+    display: inline-block;
+    max-width: 118px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: bottom;
+}
+.docker-ellipsis-img {
+    max-width: 135px;
+}
+.docker-res-cell {
+    font-size: 12px;
+    line-height: 1.45;
+    white-space: nowrap;
+    color: #334155;
+    cursor: default;
+}
+.docker-res-line {
+    display: block;
+}
+.docker-res-val {
+    font-weight: 600;
+    color: #0f172a;
+}
+.docker-res-muted {
+    color: #94a3b8;
+}
+.docker-res-sep {
+    margin: 0 4px;
+    color: #cbd5e1;
+}
+.docker-detail-res-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+}
+.docker-detail-res-item {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 4px;
+    padding: 3px 8px;
+    font-size: 12px;
+    color: #334155;
+}
+.docker-detail-res-item strong {
+    color: #0f172a;
+    margin-left: 4px;
+}
 </style>
 
 <div class="bt-form">

@@ -507,6 +507,157 @@ def conListData():
     return yf.returnJson(True, 'ok', clist)
 
 
+def _parse_docker_stats_lines(raw_text):
+    """解析 `docker stats --no-stream --no-trunc --format '{{json .}}'` 输出。
+
+    返回 dict: {container_id: {cpu_perc, mem_used, mem_limit, mem_usage, mem_perc, net_io, block_io, pids}}。
+    """
+    stats_map = {}
+    if not raw_text:
+        return stats_map
+    for line in str(raw_text).splitlines():
+        line = line.strip()
+        if not line or not line.startswith('{'):
+            continue
+        try:
+            item = json.loads(line)
+        except Exception as _e:
+            _log.debug('[docker] 解析 docker stats 行失败: %s', _e)
+            continue
+        if not isinstance(item, dict):
+            continue
+        cid = str(item.get('ID') or item.get('Container') or '').strip()
+        if not cid:
+            continue
+        mem_usage = str(item.get('MemUsage') or '').strip()
+        mem_used = ''
+        mem_limit = ''
+        if '/' in mem_usage:
+            parts = mem_usage.split('/', 1)
+            mem_used = parts[0].strip()
+            mem_limit = parts[1].strip()
+        elif mem_usage:
+            mem_used = mem_usage
+        stats_map[cid] = {
+            'cpu_perc': str(item.get('CPUPerc') or '').strip(),
+            'mem_used': mem_used,
+            'mem_limit': mem_limit,
+            'mem_usage': mem_usage,
+            'mem_perc': str(item.get('MemPerc') or '').strip(),
+            'net_io': str(item.get('NetIO') or '').strip(),
+            'block_io': str(item.get('BlockIO') or '').strip(),
+            'pids': str(item.get('PIDs') or '').strip(),
+        }
+    return stats_map
+
+
+def _get_container_log_size(docker_root, cid):
+    """获取容器 json-file 日志大小（字节）；无法读取或不存在返回 None。"""
+    safe_cid = re.sub(r'[^a-fA-F0-9]', '', str(cid or ''))
+    if len(safe_cid) < 12 or not docker_root:
+        return None
+    log_path = os.path.join(docker_root, 'containers', safe_cid, '%s-json.log' % safe_cid)
+    try:
+        if os.path.isfile(log_path):
+            return os.path.getsize(log_path)
+    except Exception as _e:
+        _log.debug('[docker] 获取容器日志大小失败 %s: %s', safe_cid[:12], _e)
+    return None
+
+
+def conStats():
+    """批量采集容器 CPU、内存、磁盘可写层、虚拟总大小与日志大小。
+
+    与 con_list 解耦异步调用：单次 docker stats 并发采全量运行中容器，
+    单次 Docker API `containers(all=True, size=True)` 采全量磁盘占用，
+    单次异常或超时均优雅降级，不阻塞容器列表首屏渲染。
+    """
+    c = getDClient()
+
+    # 1. 获取容器磁盘大小（可写层 SizeRw + 虚拟总大小 SizeRootFs）
+    raw_containers = []
+    try:
+        raw_containers = c.api.containers(all=True, size=True) or []
+    except Exception as _e:
+        _log.debug('[docker] 带 size 获取容器列表失败，降级为无 size 模式: %s', _e)
+        try:
+            raw_containers = c.api.containers(all=True) or []
+        except Exception as _e2:
+            _log.debug('[docker] 获取容器基础列表失败: %s', _e2)
+            raw_containers = []
+
+    # 2. 获取 Docker 数据根目录，用于零 fork 计算容器日志文件大小
+    docker_root = '/var/lib/docker'
+    try:
+        info = c.info()
+        if isinstance(info, dict) and info.get('DockerRootDir'):
+            docker_root = str(info['DockerRootDir']).strip() or '/var/lib/docker'
+    except Exception as _e:
+        _log.debug('[docker] 读取 DockerRootDir 失败，使用默认路径: %s', _e)
+
+    # 3. 仅当存在运行中容器时，执行一次无 Shell 的 docker stats 并发采样
+    has_running = any(
+        isinstance(item, dict) and str(item.get('State', '')).lower() == 'running'
+        for item in raw_containers
+    )
+    live_stats = {}
+    if has_running:
+        try:
+            rc, out, err = yf.execShellRc(
+                ['docker', 'stats', '--no-stream', '--no-trunc', '--format', '{{json .}}'],
+                shell=False,
+                timeout=10,
+            )
+            if rc == 0 and out:
+                live_stats = _parse_docker_stats_lines(out)
+            else:
+                _log.debug('[docker] docker stats 返回非零 rc=%s err=%s', rc, err)
+        except Exception as _e:
+            _log.debug('[docker] docker stats 采集异常: %s', _e)
+
+    # 4. 按完整容器 ID 聚合结果（兼容短 ID 回退匹配）
+    result = {}
+    for item in raw_containers:
+        if not isinstance(item, dict):
+            continue
+        cid = str(item.get('Id') or '').strip()
+        if not cid:
+            continue
+        is_running = str(item.get('State', '')).lower() == 'running'
+        st = live_stats.get(cid) or live_stats.get(cid[:12]) or {}
+
+        size_rw = item.get('SizeRw')
+        size_root_fs = item.get('SizeRootFs')
+        log_size = _get_container_log_size(docker_root, cid)
+
+        result[cid] = {
+            'running': is_running,
+            'cpu_perc': st.get('cpu_perc', '') if is_running else '',
+            'mem_used': st.get('mem_used', '') if is_running else '',
+            'mem_limit': st.get('mem_limit', '') if is_running else '',
+            'mem_usage': st.get('mem_usage', '') if is_running else '',
+            'mem_perc': st.get('mem_perc', '') if is_running else '',
+            'net_io': st.get('net_io', '') if is_running else '',
+            'block_io': st.get('block_io', '') if is_running else '',
+            'pids': st.get('pids', '') if is_running else '',
+            'size_rw': size_rw if isinstance(size_rw, (int, float)) else None,
+            'size_root_fs': size_root_fs if isinstance(size_root_fs, (int, float)) else None,
+            'log_size': log_size,
+        }
+    return result
+
+
+def conStatsData():
+    try:
+        stats = conStats()
+    except Exception as e:
+        err_msg = str(e)
+        if 'Connection' in err_msg or 'connect' in err_msg.lower() or 'refused' in err_msg.lower():
+            return yf.returnJson(False, '未开启Docker')
+        return yf.returnJson(False, '获取容器资源占用失败: ' + err_msg)
+    return yf.returnJson(True, 'ok', stats)
+
+
 def dockerRemoveCon():
     args = getArgs()
     data = checkArgs(args, ['Hostname'])
@@ -1790,6 +1941,8 @@ if __name__ == "__main__":
         print(getConf())
     elif func == 'con_list':
         print(conListData())
+    elif func == 'con_stats':
+        print(conStatsData())
     elif func == 'docker_con_log':
         print(dockerLogCon())
     elif func == 'docker_clear_con_log':
