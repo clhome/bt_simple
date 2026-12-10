@@ -179,6 +179,51 @@ class TestDockerContainerStats(unittest.TestCase):
         )
         self.assertEqual(res.returncode, 0, 'docker.js syntax error:\n' + res.stderr)
 
+        # 用 Node 真跑紧凑格式化与四舍五入逻辑
+        js_probe = (
+            'const fs = require("fs");\n'
+            'const vm = require("vm");\n'
+            'const code = fs.readFileSync(process.argv[1], "utf8");\n'
+            'const ctx = {\n'
+            '  window: {},\n'
+            '  YfPlugin: { createApi: () => ({}) },\n'
+            '  YfI18n: { createPluginTranslator: () => (s) => s },\n'
+            '  getFormatTime: (s) => s,\n'
+            '  toSize: (b) => b + " B",\n'
+            '};\n'
+            'vm.runInNewContext(code, ctx);\n'
+            'const out = {\n'
+            '  t1: ctx.dockerFormatShortTime("2026/07/30 13:53:00"),\n'
+            '  c1: ctx.dockerFormatCompactCpu("0.00%"),\n'
+            '  c2: ctx.dockerFormatCompactCpu("2.67%"),\n'
+            '  m1: ctx.dockerFormatCompactMem("60.32MiB"),\n'
+            '  m2: ctx.dockerFormatCompactMem("1.6GiB"),\n'
+            '  h1: ctx.dockerFormatCompactBytes(471859200),\n'
+            '  h2: ctx.dockerFormatCompactBytes(36864),\n'
+            '  d1: ctx.dockerCalcDiskBytes({ size_root_fs: 471859200, size_rw: 36864, log_size: 1048576 }),\n'
+            '  d2: ctx.dockerCalcDiskBytes({ size_root_fs: null, size_rw: 36864, log_size: 0 }),\n'
+            '};\n'
+            'console.log(JSON.stringify(out));\n'
+        )
+        probe_res = subprocess.run(
+            ['node', '-e', js_probe, DOCKER_JS],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding='utf-8',
+        )
+        self.assertEqual(probe_res.returncode, 0, 'node probe failed:\n' + probe_res.stderr)
+        vals = json.loads(probe_res.stdout.strip())
+        self.assertEqual(vals['t1'], '2026/07/30')
+        self.assertEqual(vals['c1'], '0%')
+        self.assertEqual(vals['c2'], '3%')
+        self.assertEqual(vals['m1'], '60M')
+        self.assertEqual(vals['m2'], '2G')
+        self.assertEqual(vals['h1'], '450M')
+        self.assertEqual(vals['h2'], '36K')
+        self.assertEqual(vals['d1'], 471859200 + 1048576)
+        self.assertEqual(vals['d2'], 36864)
+
     def test_05_i18n_and_encoding(self):
         required_keys = [
             '资源占用',

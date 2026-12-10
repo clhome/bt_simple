@@ -140,36 +140,42 @@
 }
 
 /* 容器列表资源占用紧凑列与详情资源面板 */
+#docker_con_table th,
+#docker_con_table td {
+    padding: 8px 6px !important;
+    font-size: 12px;
+    vertical-align: middle !important;
+}
+#docker_con_table th {
+    white-space: nowrap;
+}
 .docker-ellipsis {
     display: inline-block;
-    max-width: 118px;
+    max-width: 105px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    vertical-align: bottom;
+    vertical-align: middle;
 }
 .docker-ellipsis-img {
-    max-width: 135px;
+    max-width: 130px;
 }
 .docker-res-cell {
     font-size: 12px;
-    line-height: 1.45;
+    line-height: 1.4;
     white-space: nowrap;
     color: #334155;
     cursor: default;
 }
-.docker-res-line {
-    display: block;
-}
 .docker-res-val {
-    font-weight: 600;
-    color: #0f172a;
+    font-weight: normal;
+    color: #20a53a;
 }
 .docker-res-muted {
     color: #94a3b8;
 }
 .docker-res-sep {
-    margin: 0 4px;
+    margin: 0 3px;
     color: #cbd5e1;
 }
 .docker-detail-res-grid {

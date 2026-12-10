@@ -41,6 +41,60 @@ function dockerFormatBytes(val) {
     return n + ' B';
 }
 
+function dockerFormatShortTime(ts) {
+    var full = (typeof getFormatTime === 'function') ? String(getFormatTime(ts) || '') : String(ts || '');
+    return full.trim().split(/\s+/)[0] || full;
+}
+
+function dockerFormatCompactCpu(cpuPerc) {
+    if (cpuPerc === null || cpuPerc === undefined || cpuPerc === '') return '-';
+    var n = parseFloat(String(cpuPerc).replace('%', '').trim());
+    if (isNaN(n) || n < 0) return '-';
+    return Math.round(n) + '%';
+}
+
+function dockerFormatCompactMem(memUsed) {
+    if (!memUsed) return '-';
+    var m = String(memUsed).trim().match(/^([0-9.]+)\s*([a-zA-Z]+)$/);
+    if (!m) return String(memUsed).trim();
+    var val = Math.round(parseFloat(m[1]));
+    if (isNaN(val)) return '-';
+    var u = m[2].toUpperCase();
+    var unit = 'B';
+    if (u.indexOf('T') === 0) unit = 'T';
+    else if (u.indexOf('G') === 0) unit = 'G';
+    else if (u.indexOf('M') === 0) unit = 'M';
+    else if (u.indexOf('K') === 0) unit = 'K';
+    return val + unit;
+}
+
+function dockerFormatCompactBytes(val) {
+    if (val === null || val === undefined || val === '' || isNaN(Number(val))) {
+        return '-';
+    }
+    var n = Number(val);
+    if (n < 0) return '-';
+    var units = ['B', 'K', 'M', 'G', 'T'];
+    var idx = 0;
+    while (n >= 1024 && idx < units.length - 1) {
+        n = n / 1024;
+        idx++;
+    }
+    return Math.round(n) + units[idx];
+}
+
+function dockerCalcDiskBytes(st) {
+    if (!st) return null;
+    if (st.size_root_fs !== null && st.size_root_fs !== undefined && !isNaN(Number(st.size_root_fs))) {
+        var logBytes = (st.log_size !== null && st.log_size !== undefined && !isNaN(Number(st.log_size))) ? Number(st.log_size) : 0;
+        return Number(st.size_root_fs) + logBytes;
+    }
+    if (st.size_rw !== null && st.size_rw !== undefined && !isNaN(Number(st.size_rw))) {
+        return Number(st.size_rw);
+    }
+    return null;
+}
+
 function dockerBuildResTooltip(st, isRunning) {
     if (!st) {
         return pt('正在采集...');
@@ -55,8 +109,9 @@ function dockerBuildResTooltip(st, isRunning) {
     var lines = [
         'CPU: ' + cpuText,
         pt('内存') + ': ' + memText,
-        pt('可写层') + ': ' + dockerFormatBytes(st.size_rw),
+        pt('硬盘') + ': ' + dockerFormatBytes(dockerCalcDiskBytes(st)),
         pt('虚拟大小') + ': ' + dockerFormatBytes(st.size_root_fs),
+        pt('可写层') + ': ' + dockerFormatBytes(st.size_rw),
         pt('日志大小') + ': ' + dockerFormatBytes(st.log_size)
     ];
     return lines.join('\n');
@@ -66,17 +121,14 @@ function dockerBuildResCellHtml(st, isRunning) {
     if (!st) {
         return '<span class="docker-res-muted">' + dockerEsc(pt('正在采集...')) + '</span>';
     }
-    var cpuText = (isRunning && st.cpu_perc) ? st.cpu_perc : '-';
-    var memText = (isRunning && st.mem_used) ? st.mem_used : '-';
-    var diskText = dockerFormatBytes(st.size_rw);
-    return '<span class="docker-res-line">' +
-            'CPU <span class="docker-res-val">' + dockerEsc(cpuText) + '</span>' +
-            '<span class="docker-res-sep">|</span>' +
-            dockerEsc(pt('内存')) + ' <span class="docker-res-val">' + dockerEsc(memText) + '</span>' +
-        '</span>' +
-        '<span class="docker-res-line">' +
-            dockerEsc(pt('硬盘')) + ' <span class="docker-res-val">' + dockerEsc(diskText) + '</span>' +
-        '</span>';
+    var cpuText = isRunning ? dockerFormatCompactCpu(st.cpu_perc) : '-';
+    var memText = isRunning ? dockerFormatCompactMem(st.mem_used) : '-';
+    var diskText = dockerFormatCompactBytes(dockerCalcDiskBytes(st));
+    return 'C:<span class="docker-res-val">' + dockerEsc(cpuText) + '</span>' +
+        '<span class="docker-res-sep">|</span>' +
+        'M:<span class="docker-res-val">' + dockerEsc(memText) + '</span>' +
+        '<span class="docker-res-sep">|</span>' +
+        'H:<span class="docker-res-val">' + dockerEsc(diskText) + '</span>';
 }
 
 function dockerBuildDetailResHtml(st, isRunning) {
@@ -401,7 +453,7 @@ function dockerConListRender(isRefresh) {
             list += '<tr>';
             list += '<td><span class="docker-ellipsis" title="' + conNameEsc + '">' + conNameEsc + '</span></td>';
             list += '<td><span class="docker-ellipsis docker-ellipsis-img" title="' + conImageEsc + '">' + conImageEsc + '</span></td>';
-            list += '<td style="white-space:nowrap;">' + dockerEsc(getFormatTime(rlist[i]['Created'])) + '</td>';
+            list += '<td style="white-space:nowrap;" title="' + dockerEsc(getFormatTime(rlist[i]['Created'])) + '">' + dockerEsc(dockerFormatShortTime(rlist[i]['Created'])) + '</td>';
             list += '<td class="docker-res-cell" data-con-id="' + dockerEsc(conId) + '" data-running="' + (isRunning ? '1' : '0') + '">' + dockerBuildResCellHtml(null, isRunning) + '</td>';
 
             if (docker_status == 'start') {
@@ -724,7 +776,7 @@ function dockerConList() {
                     <th>' + pt('镜像') + '</th>\
                     <th>' + pt('创建时间') + '</th>\
                     <th>' + pt('资源占用') + '</th>\
-                    <th>' + pt('状态') + '</th>\
+                    <th style="text-align:center;">' + pt('状态') + '</th>\
                     <th style="text-align:right;">' + pt('操作') + '</th></tr></thead>\
                     <tbody>' + dockerTableLoadingHtml(6, pt('正在获取容器列表，请稍候...')) + '</tbody></table>\
                 </div>\
