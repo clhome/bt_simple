@@ -1284,11 +1284,21 @@ $(function() {
                 key = '';
             }
             setCookie('network_io_key', key);
+            if (index && index.net && typeof index.net.reset === 'function') {
+                index.net.reset(key);
+                index.net.render();
+                index.getData();
+            }
         } else {
             if (key == 'ALL') {
                 key = '';
             }
             setCookie('disk_io_key', key);
+            if (index && index.iostat && typeof index.iostat.reset === 'function') {
+                index.iostat.reset(key);
+                index.iostat.render();
+                index.getData();
+            }
         }
     });
 
@@ -1348,31 +1358,95 @@ var index = {
             var nowdate = hour + ":" + minute + ":" + second;
             return nowdate;
         },
+        scaleSeries: function (yRaw, zRaw) {
+            var units = ['B/s', 'KB/s', 'MB/s', 'GB/s', 'TB/s'];
+            var maxVal = 0;
+            for (var i = 0; i < yRaw.length; i++) {
+                if (yRaw[i] > maxVal) maxVal = yRaw[i];
+            }
+            for (var j = 0; j < zRaw.length; j++) {
+                if (zRaw[j] > maxVal) maxVal = zRaw[j];
+            }
+            var pos = 0;
+            var tmp = maxVal;
+            while (tmp >= 1024 && pos < units.length - 1) {
+                tmp /= 1024;
+                pos++;
+            }
+            var factor = Math.pow(1024, pos);
+            var yData = [];
+            var zData = [];
+            for (var k = 0; k < yRaw.length; k++) {
+                var yv = (yRaw[k] || 0) / factor;
+                var zv = (zRaw[k] || 0) / factor;
+                yData.push(pos === 0 ? Math.round(yv) : Number(yv.toFixed(2)));
+                zData.push(pos === 0 ? Math.round(zv) : Number(zv.toFixed(2)));
+            }
+            return { unit: units[pos], yData: yData, zData: zData };
+        },
     },
     net: {
         table: null,
         data: {
           xData: [],
           yData: [],
-          zData: []
+          zData: [],
+          yRaw: [],
+          zRaw: []
         },
         default_unit : 'KB/s',
         init_select : false,
-        init: function(){
+        reset: function (key) {
+            var now = Date.now();
+            this.data.xData = [];
+            this.data.yRaw = [];
+            this.data.zRaw = [];
             for (var i = 8; i >= 0; i--) {
-                var time = (new Date()).getTime();
-                index.net.data.xData.push(index.common.format(time - (i * 3 * 1000)));
-                index.net.data.yData.push(0);
-                index.net.data.zData.push(0);
+                this.data.xData.push(index.common.format(now - (i * 3 * 1000)));
+                this.data.yRaw.push(0);
+                this.data.zRaw.push(0);
+            }
+            this.syncScaled();
+            if (!window.__yfIndexChartCache) window.__yfIndexChartCache = {};
+            window.__yfIndexChartCache.net = {
+                key: key || '',
+                lastTs: 0,
+                xData: this.data.xData.slice(),
+                yRaw: this.data.yRaw.slice(),
+                zRaw: this.data.zRaw.slice()
+            };
+        },
+        syncScaled: function () {
+            var scaled = index.common.scaleSeries(this.data.yRaw, this.data.zRaw);
+            this.default_unit = scaled.unit;
+            this.data.yData = scaled.yData;
+            this.data.zData = scaled.zData;
+        },
+        init: function(){
+            var curKey = getCookie('network_io_key') || '';
+            var cached = window.__yfIndexChartCache && window.__yfIndexChartCache.net;
+            if (cached && cached.key === curKey && cached.lastTs && (Date.now() - cached.lastTs) <= 15000 && cached.xData && cached.xData.length > 0) {
+                index.net.data.xData = cached.xData.slice();
+                index.net.data.yRaw = cached.yRaw.slice();
+                index.net.data.zRaw = cached.zRaw.slice();
+                index.net.syncScaled();
+            } else {
+                index.net.reset(curKey);
             }
 
             index.net.table = echarts.init(document.getElementById('netImg'));
             var option = index.net.defaultOption();
             index.net.table.setOption(option);
 
-            window.addEventListener("resize", function () {
-                index.net.table.resize();
-            });
+            if (window.__yfIndexNetResize) {
+                window.removeEventListener("resize", window.__yfIndexNetResize);
+            }
+            window.__yfIndexNetResize = function () {
+                if (index.net.table && !index.net.table.isDisposed()) {
+                    index.net.table.resize();
+                }
+            };
+            window.addEventListener("resize", window.__yfIndexNetResize);
         },
         render:function(){
             index.net.table.setOption({
@@ -1420,8 +1494,14 @@ var index = {
 
                 },
                 legend: {
-                    data: [lan.index.net_up, lan.index.net_down],
-                    bottom: '2%'
+                    show: false
+                },
+                grid: {
+                    left: 16,
+                    right: 28,
+                    top: 36,
+                    bottom: 10,
+                    containLabel: true
                 },
                 xAxis: {
                     type: 'category',
@@ -1509,37 +1589,28 @@ var index = {
         
         add: function (up, down) {
             var _net = this;
-            var limit = 8;
-            var d = new Date()
+            var limit = 9;
+            var d = new Date();
+            var upVal = Math.max(0, Number(up) || 0);
+            var downVal = Math.max(0, Number(down) || 0);
+
             if (_net.data.xData.length >= limit) _net.data.xData.splice(0, 1);
-            if (_net.data.yData.length >= limit) _net.data.yData.splice(0, 1);
-            if (_net.data.zData.length >= limit) _net.data.zData.splice(0, 1);
+            if (_net.data.yRaw.length >= limit) _net.data.yRaw.splice(0, 1);
+            if (_net.data.zRaw.length >= limit) _net.data.zRaw.splice(0, 1);
 
             _net.data.xData.push(d.getHours() + ':' + d.getMinutes() + ':' + d.getSeconds());
+            _net.data.yRaw.push(upVal);
+            _net.data.zRaw.push(downVal);
+            _net.syncScaled();
 
-            if (up>down){
-                var upTmp = toSizePos(up);
-                var upTmpSize = upTmp['name'].split(' ')[0];
-                index.net.default_unit = upTmp['name'].split(' ')[1] + '/s';
-
-                var downTmpSize = toSizePos(down,upTmp['pos'])['name'].split(' ')[0];
-                // console.log('up',upTmp['pos'],toSizePos(down, upTmp['pos']),downTmpSize);
-
-                _net.data.zData.push(downTmpSize);
-                _net.data.yData.push(upTmpSize);
-            } else {
-
-                var downTmp = toSizePos(down);
-                var downTmpSize = downTmp['name'].split(' ')[0];
-                index.net.default_unit = downTmp['name'].split(' ')[1] + '/s';
-
-                var upTmpSize = toSizePos(up, downTmp['pos'])['name'].split(' ')[0];
-                // console.log('down',downTmp['pos'],toSizePos(up, downTmp['pos']),upTmpSize);
-
-                _net.data.zData.push(downTmpSize);
-                _net.data.yData.push(upTmpSize);
-            }
-            
+            if (!window.__yfIndexChartCache) window.__yfIndexChartCache = {};
+            window.__yfIndexChartCache.net = {
+                key: getCookie('network_io_key') || '',
+                lastTs: Date.now(),
+                xData: _net.data.xData.slice(),
+                yRaw: _net.data.yRaw.slice(),
+                zRaw: _net.data.zRaw.slice()
+            };
         },
         renderSelect:function(net){
             // console.log(net);
@@ -1569,26 +1640,67 @@ var index = {
           xData: [],
           yData: [],
           zData: [],
+          yRaw: [],
+          zRaw: [],
           tipsData: []
         },
         init_select:false,
-        default_unit : 'MB/s',
-        init:function(){
+        default_unit : 'KB/s',
+        reset: function (key) {
+            var now = Date.now();
+            this.data.xData = [];
+            this.data.yRaw = [];
+            this.data.zRaw = [];
+            this.data.tipsData = [];
             for (var i = 8; i >= 0; i--) {
-                var time = (new Date()).getTime();
-                index.iostat.data.xData.push(index.common.format(time - (i * 3 * 1000)));
-                index.iostat.data.yData.push(0);
-                index.iostat.data.zData.push(0);
-                index.iostat.data.tipsData.push({});
+                this.data.xData.push(index.common.format(now - (i * 3 * 1000)));
+                this.data.yRaw.push(0);
+                this.data.zRaw.push(0);
+                this.data.tipsData.push({});
+            }
+            this.syncScaled();
+            if (!window.__yfIndexChartCache) window.__yfIndexChartCache = {};
+            window.__yfIndexChartCache.iostat = {
+                key: key || '',
+                lastTs: 0,
+                xData: this.data.xData.slice(),
+                yRaw: this.data.yRaw.slice(),
+                zRaw: this.data.zRaw.slice(),
+                tipsData: this.data.tipsData.slice()
+            };
+        },
+        syncScaled: function () {
+            var scaled = index.common.scaleSeries(this.data.yRaw, this.data.zRaw);
+            this.default_unit = scaled.unit;
+            this.data.yData = scaled.yData;
+            this.data.zData = scaled.zData;
+        },
+        init:function(){
+            var curKey = getCookie('disk_io_key') || '';
+            var cached = window.__yfIndexChartCache && window.__yfIndexChartCache.iostat;
+            if (cached && cached.key === curKey && cached.lastTs && (Date.now() - cached.lastTs) <= 15000 && cached.xData && cached.xData.length > 0) {
+                index.iostat.data.xData = cached.xData.slice();
+                index.iostat.data.yRaw = cached.yRaw.slice();
+                index.iostat.data.zRaw = cached.zRaw.slice();
+                index.iostat.data.tipsData = cached.tipsData ? cached.tipsData.slice() : [];
+                index.iostat.syncScaled();
+            } else {
+                index.iostat.reset(curKey);
             }
 
             index.iostat.table = echarts.init(document.getElementById('ioStat'));
             var option = index.iostat.defaultOption();
             index.iostat.table.setOption(option);
 
-            window.addEventListener("resize", function () {
-                index.iostat.table.resize();
-            });
+            if (window.__yfIndexIoResize) {
+                window.removeEventListener("resize", window.__yfIndexIoResize);
+            }
+            window.__yfIndexIoResize = function () {
+                if (index.iostat.table && !index.iostat.table.isDisposed()) {
+                    index.iostat.table.resize();
+                }
+            };
+            window.addEventListener("resize", window.__yfIndexIoResize);
         },
 
         render:function(){
@@ -1610,7 +1722,7 @@ var index = {
                             if (typeof config[i].data == "undefined") {
                                 return false;
                             }
-                            _tips += '<span style="display: inline-block;width: 10px;height: 10px;border-radius: 50%;background: ' + config[i].color + ';"></span>&nbsp;&nbsp;<span>' + config[i].seriesName + '：' + config[i].data + ' MB/s' + '</span><br />'
+                            _tips += '<span style="display: inline-block;width: 10px;height: 10px;border-radius: 50%;background: ' + config[i].color + ';"></span>&nbsp;&nbsp;<span>' + config[i].seriesName + '：' + config[i].data + ' ' + index.iostat.default_unit + '</span><br />'
                         }
                         $.each(list, function (index, item) {
 
@@ -1654,8 +1766,14 @@ var index = {
                     trigger: 'axis'
                 },
                 legend: {
-                    data: ["读取", "写入"],
-                    bottom: '2%'
+                    show: false
+                },
+                grid: {
+                    left: 16,
+                    right: 28,
+                    top: 36,
+                    bottom: 10,
+                    containLabel: true
                 },
                 xAxis: {
                     type: 'category',
@@ -1748,21 +1866,31 @@ var index = {
         },
         add: function (read, write, data) {
             var _iostat = this;
-            var limit = 8;
-            var d = new Date()
+            var limit = 9;
+            var d = new Date();
+            var readVal = Math.max(0, Number(read) || 0);
+            var writeVal = Math.max(0, Number(write) || 0);
+
             if (_iostat.data.xData.length >= limit) _iostat.data.xData.splice(0, 1);
-            if (_iostat.data.yData.length >= limit) _iostat.data.yData.splice(0, 1);
-            if (_iostat.data.zData.length >= limit) _iostat.data.zData.splice(0, 1);
+            if (_iostat.data.yRaw.length >= limit) _iostat.data.yRaw.splice(0, 1);
+            if (_iostat.data.zRaw.length >= limit) _iostat.data.zRaw.splice(0, 1);
             if (_iostat.data.tipsData.length >= limit) _iostat.data.tipsData.splice(0, 1);
 
-
-            var readTmpSize = toSizeMB(read).split(' ')[0];
-            var writeTmpSize = toSizeMB(write).split(' ')[0];
-
-            _iostat.data.zData.push(writeTmpSize);
-            _iostat.data.yData.push(readTmpSize);
-            _iostat.data.tipsData.push(data);
+            _iostat.data.yRaw.push(readVal);
+            _iostat.data.zRaw.push(writeVal);
+            _iostat.data.tipsData.push(data || {});
             _iostat.data.xData.push(d.getHours() + ':' + d.getMinutes() + ':' + d.getSeconds());
+            _iostat.syncScaled();
+
+            if (!window.__yfIndexChartCache) window.__yfIndexChartCache = {};
+            window.__yfIndexChartCache.iostat = {
+                key: getCookie('disk_io_key') || '',
+                lastTs: Date.now(),
+                xData: _iostat.data.xData.slice(),
+                yRaw: _iostat.data.yRaw.slice(),
+                zRaw: _iostat.data.zRaw.slice(),
+                tipsData: _iostat.data.tipsData.slice()
+            };
         },
 
     },
@@ -1785,7 +1913,7 @@ var index = {
             var network_io_key = getCookie('network_io_key');
             var network_data = net.network;
             var network_select = network_data['ALL'];
-            if (network_io_key && network_io_key != ''){
+            if (network_io_key && network_io_key != '' && network_data[network_io_key]){
                 network_select = network_data[network_io_key];
             }
 
@@ -1806,7 +1934,7 @@ var index = {
             var disk_io_key = getCookie('disk_io_key');
             var iostat_data = net.iostat;
             var iostat_select = iostat_data['ALL'];
-            if (disk_io_key && disk_io_key != ''){
+            if (disk_io_key && disk_io_key != '' && iostat_data[disk_io_key]){
                 iostat_select = iostat_data[disk_io_key];
             }
 
@@ -1838,8 +1966,17 @@ var index = {
 
         },'json');
     },
+    _timer: null,
     task:function(){
-        setInterval(function() {
+        if (index._timer) {
+            clearInterval(index._timer);
+            index._timer = null;
+        }
+        // 启动时立即拉取一次，避免首屏干等 3 秒才出现第一个真实采样点
+        if (document.visibilityState === 'visible') {
+            index.getData();
+        }
+        index._timer = setInterval(function() {
             if (document.visibilityState !== 'visible') {
                 return; // 后台标签页暂停首页高频轮询，回到前台自动恢复
             }

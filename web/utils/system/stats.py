@@ -43,7 +43,7 @@ class stats:
             if iokey in self.cache:
                 diskio = self.cache[iokey]
             
-            mtime = int(time.time())
+            mtime = time.time()
             if not diskio:
                 diskio = {}
                 diskio['info'] = None
@@ -51,7 +51,8 @@ class stats:
 
             diskio_cache = diskio['info']
             stime = mtime - diskio['time']
-            if not stime: stime = 1
+            if stime <= 0:
+                stime = 1
 
             diskio_group = psutil.disk_io_counters(perdisk=True)
             if not diskio_cache:
