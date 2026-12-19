@@ -3,12 +3,13 @@
   <h3 align="center">Yufeng Panel (BtSimple)</h3>
   <p align="center">A lightweight, security-hardened Linux server management panel built with Python</p>
   <p align="center">
-    <b>English</b> | <a href="README_cn.md">Chinese (Simplified)</a>
+    <b>English</b> | <a href="README_cn.md">简体中文</a>
   </p>
   <p align="center">
     <img src="https://img.shields.io/badge/License-Apache--2.0-green.svg" />
     <img src="https://img.shields.io/badge/Python-3.7+-blue.svg" />
     <img src="https://img.shields.io/badge/OS-Linux-orange.svg" />
+    <img src="https://img.shields.io/badge/i18n-6_Languages-brightgreen.svg" />
   </p>
 </p>
 
@@ -18,107 +19,148 @@
 
 > 💡 **Beginner's Guide**: If you are new to Linux servers and panel operations, we strongly recommend reading our [📖 Illustrated User & Operations Manual (Chinese)](文档/御风面板说明书/说明书.md).
 
-**Yufeng Panel (BtSimple)** is a fully open-source, lightweight Linux server management panel originated from the [mdserver-web](https://github.com/midoks/mdserver-web) project. Adhering to the **KISS (Keep It Simple, Stupid)** principle, it strips away redundant features and bloatware, focusing squarely on core website management, database operations, and system security hardening.
+**Yufeng Panel (BtSimple)** is a fully open-source, lightweight Linux server management panel originated from [mdserver-web](https://github.com/midoks/mdserver-web). Adhering to the **KISS (Keep It Simple, Stupid)** principle, it strips away bloatware and ad popups to focus squarely on website hosting, database operations, container management, real-time monitoring, and defense-in-depth security hardening.
 
-This project has undergone comprehensive security audits and deep performance optimizations over the original codebase, aiming to deliver a robust, highly transparent, and resource-efficient server administration platform.
+The entire codebase has undergone a comprehensive **5-dimension overhaul (Security, Reliability, Stability, Resource Footprint, and Execution Efficiency)**—scaling effortlessly from `1C512M` low-RAM VPS instances to `32C64G` production servers—with full 6-language internationalization (`zh-CN`, `zh-TW`, `en`, `de`, `fr`, `it`).
 
 ![Login Page](https://raw.githubusercontent.com/clhome/bt_simple/master/文档/御风面板说明书/说明书.assets/image-20260630174158629.png)
 
-### Core Features
+### ✨ Feature Overview at a Glance
 
-- **Lightweight & High Efficiency**: Compared to traditional panels, BtSimple consumes minimal system resources and is perfectly suited for small-memory VPS environments.
+| Module | Core Capabilities |
+| --- | --- |
+| **🌐 Websites & Runtimes** | One-click deployment for OpenResty (up to 1.31.9.1 + online version sync), PHP 8.2+ security baseline, MySQL/MariaDB LTS, and Redis series; single-port (80/443) panel & site coexistence, 90-day free ACME SSL auto-renewal, and one-click site takeover/restore |
+| **🐳 Containers & Modern Stacks** | Docker Manager (live container CPU/RAM/Disk/Net & Disk I/O stats, visual Mirror accelerator & failover retries, storage breakdown & one-click data-root hot migration); built-in `uv` Python Multi-Version Manager, containerized PostgreSQL, and JDK Manager |
+| **🛡️ Defense-in-Depth Security** | Source-level backdoor audit, Ed25519 release signing, bcrypt passwords, enforced TLS 1.2+, ED25519 SSH keys, Web/SSH full-link login auditing; coupled with Yufeng OP Firewall 1.7.3 + F2B 1.3.0 kernel-level banning covering Java4Shell / Spring / PHP exploits |
+| **📊 Monitoring & Daily Ops** | Real-time & historical charts for CPU, Memory, GPU, Network Traffic, and Disk I/O; multi-tab drag-and-drop File Manager; modal-based Cron Jobs (cloud holiday/workday/trading-day schedules); Disk Cleaner with live `systemd-journald` config; WebSSH terminal |
+| **⚡ Ultra-Light & Seamless Migration** | Low resident memory, on-demand lazy loading + CDN/local fallback, non-blocking O(1) telemetry & incremental caching; seamless one-click migration and rollback from **Baota Panel (BT.CN)** and **mdserver-web** |
 
 ![Dashboard](https://raw.githubusercontent.com/clhome/bt_simple/master/%E6%96%87%E6%A1%A3/%E5%BE%A1%E9%A3%8E%E9%9D%A2%E6%9D%BF%E8%AF%B4%E6%98%8E%E4%B9%A6/%E8%AF%B4%E6%98%8E%E4%B9%A6.assets/index.webp)
 
-- **Security Hardening**:
-  - **Source-Level Security Audit & Backdoor Removal**: Systematic audit of all source code and dangerous calls. Known backdoor or supply-chain poisoning vectors have been completely removed, ensuring no covert remote control channels exist. Note that this is **not zero network dependency**: operations like updates, environment provisioning, and metadata queries contact external endpoints as detailed in the "Functional Outbound Network Request List" below.
-  - **Python Critical Dependencies Hardening**: Lower bounds for essential packages in `requirements.txt` have been tightened (e.g., `paramiko>=3.4.0` against SSH Terrapin / CVE-2023-48795), CVE mitigation lower bounds enforced across all dependencies, and obsolete dead dependencies (such as legacy `chardet`) completely removed.
-  - **SSH Security & Modern ED25519 Key Management**: Fully upgraded Root SSH key generation to the modern, high-security **ED25519** standard (`ssh-keygen -t ed25519`), completely phasing out deprecated RSA-SHA1 algorithms. Generates and synchronizes keys directly into `/root/.ssh/authorized_keys` with strict permission controls (`700`/`600`), providing native compatibility with modern Linux distributions (Debian 12+, Ubuntu 22.04+, RHEL 9+) out of the box. Fixed switch toggle prompt reversals and added anti-lockout security warnings when disabling password logins.
-  - **Smart Mirror Acceleration for Mainland China**: Rebuilt plugin and third-party compilation scripts to support "Global Official Upstream Direct Connection + Domestic Smart Mirror Acceleration (`mirror.ghproxy.com`)", eliminating the need for manual large-file uploads and providing ultra-fast installation across diverse network conditions.
-  - Upgraded password storage hashing algorithm to `bcrypt`.
-  - **Enforced Minimum TLS 1.2 for HTTPS**: When panel HTTPS is enabled, Gunicorn's `ssl_context` explicitly sets `minimum_version = TLSv1_2` (`web/setting.py`), rejecting legacy insecure SSL/TLS negotiations. **Standard SSL certificates (domain + ACME / Let's Encrypt free auto-issuance or commercial certs) are strongly recommended**, while self-signed certificates serve only as an emergency fallback when no domain is available (see User Manual section 3.3).
-  - Intelligent IP ban mechanism against brute-force attacks; Fail2ban (Yufeng F2B Firewall 1.3.0) upgraded with **global site protection**, **strict validation mode**, and **kernel-level synchronization with OP Firewall**.
-  - CSRF protection (dual Token and Referer validation) and path traversal blacklist detection (with extra verification on archive member unpacking and critical endpoints); **Yufeng OP Firewall 1.7** introduces **full-domain honeypot bait blocking**, **safe rule upgrade & merge**, and **intelligent search engine SEO whitelisting** mechanisms, pre-equipped with high-risk decoys targeting Java / Spring Boot DevTools, Actuator, and path traversals, triggering instant reputation penalties and kernel-level (iptables/nftables) all-port physical blocking via Fail2ban; incorporates comprehensive official search engine spider IP CIDR ranges (Google IPv4 & IPv6, Bing, Baidu, Bytedance) and UA parsing for seamless low-level pass-through, preventing false-positive CC blocking that harms website SEO rankings, while 100% preserving user-defined rules on upgrades.
-  - **JDK Manager 1.3 & Java4Shell (CVE-2026-114938) Hardware-Aware Defense**: Accurately extracts precise semver details (e.g., `jdk-21 (21.0.12.1)`), probes CPU instruction set flags in `/proc/cpuinfo` (differentiating ARM64 native immunity, x86 non-VBMI hardware immunity, and x86+VBMI exposure surfaces); supports one-click global mitigation (`-XX:-UseBASE64Intrinsics` via `/etc/profile.d/java.sh`); supports smooth in-place hot upgrades via Adoptium official mirrors with automated `cacerts` migration; provides unified single-badge status indications with hover diagnostic tips, deeply integrated into dashboard security health checks and the message center with instant feedback and duplicate submit prevention.
-  - **Double Confirmation on Uninstallation & Deletion**: Software uninstallation and MySQL database deletion require typing the resource name for secondary confirmation. **Plugin uninstallation defaults to "Pack and backup core data before uninstalling"** (can be manually unchecked). MySQL database deletion does not automatically back up (please use the panel's backup feature beforehand) to minimize accidental data loss risks.
+---
 
-  ![Security](https://raw.githubusercontent.com/clhome/bt_simple/master/文档/御风面板说明书/说明书.assets/image-20260630174852542.png)
+## 🧩 Core Features in Detail
 
-- **Scheduled Tasks Deep Refactoring**:
-  - **Modal-Based Management**: Task creation and editing moved to clean modals.
-  - **Import / Export**: Supports JSON-based backup and cross-platform migration of cron jobs.
-  - **Smart Scheduling Policies**: Supports cloud date constraints such as stock trading days, working days, and statutory holidays.
-  - **System Task Deletion Guard & Smart i18n**: Hard enforcement against modifying or deleting critical system cron jobs (prefixed with `[勿删]`, e.g., ACME renewal), visually distinguished with a green "System Task" badge; task names fully parsed and translated via intelligent multi-language engines.
-  - **Log Viewer Enhancements**: Dynamically expandable log box height, 5-second auto-refresh, automatic log popup upon task execution, and friendly empty-state display.
-  - **Efficient Operations**: Supports fuzzy search, dynamic multi-field sorting, and real-time execution timestamp persistence.
+### 🛡️ 1. Enterprise Defense-in-Depth Security
 
-  ![Cron](https://raw.githubusercontent.com/clhome/bt_simple/master/文档/御风面板说明书/说明书.assets/image-20260605163440643.png)
+- **Source-Level Audit & Signed Supply Chain**: Thoroughly audited to remove dangerous calls and backdoor risks. Official releases ship with **Ed25519 signatures, `SHA256SUMS`, CycloneDX SBOM, and hashed `requirements.lock`**, enforcing **fail-closed** verification on both fresh installs and self-upgrades.
+- **Full-Stack Security Hardening**:
+  - Password hashing upgraded to `bcrypt`; panel HTTPS enforces minimum **TLS 1.2** (standard domain ACME certificates recommended).
+  - Isolated namespace loading for plugin callbacks; strict whitelist validation & auto-rollback for Nginx/OpenResty proxy/redirect/hotlink/rate-limit configs; global CSRF (enforced even with Basic Auth), SSRF protection (blocking private ranges & cloud metadata `100.64.0.0/10`), `--` option-injection guards for archives, and full XSS escaping in audit logs & recycle bin.
+  - Eliminated plaintext CLI password exposure across MySQL, MariaDB, PostgreSQL, and OpenResty plugins in favor of environment variables and stdin pipes.
+- **Modern ED25519 SSH Keys**: Upgraded Root SSH key generation to **ED25519** (`ssh-keygen -t ed25519`) with automatic `/root/.ssh/authorized_keys` syncing and `700`/`600` permission enforcement—natively compatible with Debian 12+, Ubuntu 22.04+, and RHEL 9+, plus anti-lockout warnings before disabling password login.
+- **Yufeng OP Firewall 1.7.3 + F2B 1.3.0 Kernel Co-Defense**:
+  - Supports **per-site individual rule toggles**, a dedicated `SCAN` scanner-blocking column, inline footer **Config Self-Check / One-Click Repair**, and busy-state anti-double-click protection; verifies active runtime files after every save to prevent "false success", archives stopped site rules without loss, and performs zero-downtime smooth reloads.
+  - Built-in high-risk honeypots targeting Java/Spring Boot DevTools, Actuator, and path traversal trigger instant reputation blacklisting and kernel-level (iptables/nftables) all-port banning via Fail2ban; includes official search engine spider IP/UA whitelists (Google IPv4/IPv6, Bing, Baidu, ByteDance) to protect SEO rankings; `upgradeRules()` safely merges new rules while 100% preserving custom user rules.
+- **JDK Manager 1.3 & Java4Shell (CVE-2026-114938) Hardware-Aware Defense**: Detects exact JDK patch versions and probes `/proc/cpuinfo` instruction sets to distinguish ARM64/non-VBMI immunity vs. x86+VBMI exposure; offers one-click global `-XX:-UseBASE64Intrinsics` mitigation and Adoptium silent hot upgrades with automatic `cacerts` migration, synced with dashboard security checks and the message center.
+- **Full-Link Login Auditing & Double-Confirmation Safeguards**: Dashboard "Recent Login Logs" tracks Web and SSH logins (with multi-channel IP geolocation, browser timezone adaptation, and multi-filter audit modal); uninstalling software or deleting MySQL databases requires typing the target name, and plugin removal defaults to packing a backup into `/www/backup`.
 
-- **File Manager UX Optimization**:
-  - **Multi-Tab Support**: Browser-style concurrent multi-directory browsing with local tab state persistence.
+![Security Center](https://raw.githubusercontent.com/clhome/bt_simple/master/文档/御风面板说明书/说明书.assets/image-20260630174852542.png)
 
-  ![Multi-Tab](https://raw.githubusercontent.com/clhome/bt_simple/master/文档/御风面板说明书/说明书.assets/image-20260605164326823.png)
-  - **Full-Screen Drag & Drop**: Deep support for recursive file and folder drag-and-drop upload, preserving directory structures automatically.
-  - **Pre-Upload Inspection List**: Detailed statistics presented before upload, prominent `(Will Overwrite)` alerts for matching names, and precise side-by-side file size comparisons (e.g., `18.1KB <= 17.56KB`).
+### 🌐 2. Website Hosting, Single-Port Coexistence & Runtimes
 
-  ![File Manager](https://raw.githubusercontent.com/clhome/bt_simple/master/文档/御风面板说明书/说明书.assets/image-20260605164605516.png)
+- **OpenResty 1.31.9.1 & Unified Online Version Sync**:
+  - Unified build recipe with automatic HTTP/3 support, dual-channel source fetching (Official + GitHub Releases) with integrity validation, pre-upgrade config checks, automatic rollback on start failure, binary version cross-checking, missing PHP stub self-healing, and `flock` concurrency locking.
+  - Unified nightly task `[勿删]御风软件版本在线同步` tracks upstream JDK and OpenResty releases, surfacing non-intrusive upgrade badges across the App Store, Dashboard cards, and OpenResty page (never auto-restarting production services without consent) with automatic UI refresh upon completion.
+- **Single-Port (80/443) Panel & Website Coexistence**: Purpose-built for enterprise intranets or strict security groups where only ports 80/443 are open. `yf 33` / `yf proxy` uses a "Server-level `if` + HTTP 418 internal named routing + Cookie gatekeeper" architecture—leaving existing site `location` blocks untouched, preventing `duplicate location "/"` rewrite conflicts, exempting `/.well-known/acme-challenge/` for ACME renewals, and auto-syncing on panel port/entrance/SSL changes.
+- **Rich Website Management & 90-Day Free Panel SSL**: Website tables display daily traffic estimates, active PHP version, and remaining SSL validity days; supports scanning backup `site.db` files for one-click site list migration; panel SSL supports one-click 90-day free Let's Encrypt / ACME issuance and renewal.
+- **Curated Runtimes & Safe Upgrades**:
+  - Integrates OpenResty, PHP (8.2+ security baseline with one-click force-kill recovery), MySQL / MariaDB (LTS-only catalog with same-major backup-and-rollback upgrades), Redis (3 series: 7.2 / 8.2 / 6.2 with automatic latest patch resolution), and MongoDB.
+  - App Store highlights official curated plugins by default, with a top-right toggle to reveal custom/third-party plugins marked with a `(Third-Party)` badge, plus a one-click package cache cleaner.
 
-- **Dashboard Extreme Loading & Core Dependency Refactoring**:
-  - **On-Demand Lazy Loading**: Stripped the 336KB global ECharts bundle from global loading; it is now dynamically loaded only when rendering the dashboard and monitoring pages, drastically reducing initial page weight and HTTP requests.
-  - **Core Dependency Modernization**: Fully upgraded to production minified jQuery 3.7.1, completely purging legacy jQuery 1.12.4 and Migrate compatibility scripts; upgraded CodeMirror to 5.65.16, resolving markdown editor initialization failures and `t.lookAhead is not a function` runtime errors.
-  - **High-Speed CDN & Font Declaration Overhaul**: Core common styles and scripts hosted via Staticfile CDN for improved access speed on high-latency hosts; rewritten Glyphicons Halflings font declarations with `font-display: block` to eliminate font loading warnings on slow connections.
-  - **Automatic Dual Local Fallback**: Zero-latency fallback mechanism using CSS `onerror` and JS global variable checks. If CDN access is blocked or fails, static assets automatically fall back to local server files within tens of milliseconds, guaranteeing full usability in offline, air-gapped, or intranet environments.
+### 🐳 3. Containers & Modern Development Stacks
 
-- **High-Frequency Monitoring Zero-Blocking & API Performance Breakthroughs**:
-  - **Non-Blocking Zero-Hang Architecture**: Completely refactored `getCpuInfo` to eliminate the synchronous `psutil` blocking bug that previously stalled worker threads for a full 1.0 second, speeding up dashboard API response by over 10x (author benchmark, environment-dependent; see `scripts/bench/README.md`).
-  - **Mathematical Average Calculation**: Leveraged the principle that "total CPU utilization equals the arithmetic mean of individual cores" to eliminate a redundant, conflicting `psutil.cpu_percent` syscall.
-  - **Network IO Counter O(1) Loop Hoisting**: Hoisted repeated `psutil.net_io_counters(pernic=True)` syscalls out of interface loops in `stats.py`, reducing resource overhead from O(N) to O(1) on complex multi-NIC or containerized hosts.
-  - **High-Frequency API Performance**: Introduced incremental caching, multi-threaded concurrency, and dynamic property pagination lazy loading: App Store list API (`/plugins/list`) response time dropped from **800ms to 9ms**; batch plugin status execution (`/plugins/run_batch`) parallelized from **400ms to 160ms**; SSH terminal management response latency drastically reduced. *(Benchmark figures reflect author local tests; reproducible scripts located at `scripts/bench/README.md`.)*
-  - **Instant Load for Dashboard Status**: Dashboard "Load Status" defaults to 0% and eliminates flickering "Loading..." overlays, delivering a snappy, seamless user experience.
+- **Smart Docker Container Management**:
+  - **Live Resource Telemetry**: Compact container table displays real-time CPU, Memory, and Disk usage; detail panels expose writable layer, virtual size, log size, Network I/O, and Disk I/O.
+  - **Storage Control & One-Click Hot Migration**: Visual breakdown of Docker root, image, and container usage with one-click Docker data directory hot migration (pre-flight disk space checks + automatic rollback).
+  - **Mirror Accelerator & Pull Failover**: Visual registry mirror management with automatic node failover retries on image pull failures.
+- **Yufeng Python Multi-Version Manager (powered by `uv`)**: Ultra-fast multi-version Python installation and isolated `.venv` project environment creation (auto-labeled with project name prompt), complete with built-in multilingual guides and anti-deletion guards.
+- **Containerized PostgreSQL Manager**: One-click Docker-isolated PostgreSQL deployment with instant public/local network toggle (`0.0.0.0` / `127.0.0.1`), live CPU/RAM metrics, online password & port reconfiguration (with port-conflict checks), and scheduled lock-free hot backups/restores.
+- **Linux System Optimizer & Journald Log Governance**: Visual kernel & sysctl tuning; Disk Cleaner features a standalone "Log Config" menu to inspect and tune `systemd-journald` (`SystemMaxUse` / `MaxRetentionSec`) live.
 
-- **High-Fidelity Visual & Micro-Interaction Polish**:
-  - **Frosted Glassmorphism**: Dashboard Status, Overview, Software, and Traffic/IO cards enhanced with premium Glassmorphism, `backdrop-filter`, and soft ambient lighting.
-  - **Physics-Inspired Elastic Micro-Interactions**: Software grid icons and overview widgets feature hover float elevation with rounded corners, and active depression `scale(0.96)` with bezier curves. The dashboard layout is compactly optimized to fit within a single screen across most resolutions without redundant scrollbars.
-  - **Lightning-Fast Global Menu Customization**: Dynamic left sidebar menu toggle and drag-and-drop reordering. Built upon an in-memory process cache + JSON persistence architecture rather than heavy database lookups, ensuring personalized navigation with **zero disk I/O** on page refreshes.
-  - **Update Dialog & Interaction Polish**: Fixed unclickable close button in the panel update modal, aligned markdown changelog lists using flexbox, introduced a global loading spinner during update checks, and resolved label ID collisions in firewall settings.
+![System Details](https://raw.githubusercontent.com/clhome/bt_simple/master/文档/御风面板说明书/说明书.assets/image-20260630174623767.png)
 
-  ![System Details](https://raw.githubusercontent.com/clhome/bt_simple/master/文档/御风面板说明书/说明书.assets/image-20260630174623767.png)
+### 📊 4. Real-Time Monitoring, File Manager & Cron Jobs
 
-- **Software Management & Website Configuration Enhancements**:
-  - **Single-Port (80/443) Panel & Site Coexistence**: Engineered specifically for enterprise intranets or strict security groups where only port 80/443 is permitted and high panel ports are blocked externally. The `yf 33` / `yf proxy` reverse-proxy coexistence architecture introduces an innovative "Server-level `if` + HTTP 418 internal named routing + Cookie gatekeeper" design. Administrators accessing via the secret entrance URL gain immediate panel access via persistent cookie forwarding, while public visitors to site root, PHP scripts, and rewrite rules remain completely unaffected. Zero modification to existing site locations eliminates fatal `duplicate location "/"` conflicts with CMS rewrite templates (WordPress/ThinkPHP); `/.well-known/acme-challenge/` paths are never proxied, guaranteeing 100% normal Let's Encrypt certificate renewals; changing panel ports, entrances, or SSL settings triggers automatic live configuration synchronization and auto-healing in `yf repair`.
-  - **Expanded Software Grid**: Dashboard software grid expanded from 4 columns to `col-lg-2` (6 icons per row), increasing maximum display capacity from 12 to 18 icons.
-  - **Official Curated Ecosystem vs. Isolated Third-Party Plugins**: Display logic redesigned to present official certified plugins by default. A top-right settings gear modal allows toggling third-party or custom plugins with prominent `(Third-Party)` warning badges, maintaining ecosystem purity without sacrificing extensibility.
-  - **Enriched Website Details & One-Click Takeover / Restore**: Website tables now display daily traffic estimations, active PHP versions, and SSL certificate validity days remaining. Added "Website List Migration & Restore", supporting automated scanning of backup `site.db` paths or manual path input, with asynchronous background reading and unbuffered real-time streaming web logs for seamless site takeover.
-  - **90-Day Free Panel SSL**: Panel SSL fully adapted for 90-day free automated certificate issuance via Let's Encrypt / ACME, with automatic bridge site creation, seamless ACME HTTP challenge validation, certificate installation, and panel restarts.
-  - **Double-Check Protection & Package Cache Cleaner**: Secondary name confirmation enforced on plugin uninstallation with **"Pack and backup core data to `/www/backup` before uninstalling" enabled by default**; added one-click package cache cleaner to reclaim disk space.
-  - **PHP Process Force-Kill & Mirror Adaptation**: Added "Force Kill Process" in PHP management to quickly reclaim resources during deadlocks or high-load freezes; Docker and related plugin installation scripts adapted for Aliyun, Tsinghua, and other domestic mirrors for fault tolerance.
-  - **OpenResty Source Fetch Resilience**: Dedicated source fetching engine supporting dual-channel failover (Official Upstream + GitHub Releases), corrupted archive cleanup, gzip integrity verification, and mandatory `./configure` pre-compilation sanity checks, eliminating 404 mirror deadlocks; automatically heals legacy `Server: mdserver-web` headers.
+- **Comprehensive Telemetry & History**:
+  - Tracks CPU, Memory, Load, **GPU status & historical trend charts**, Network Traffic, and Disk I/O; enlarged dashboard traffic/IO charts for clearer visualization, with automatic polling circuit-breaking on non-GPU hosts.
+  - Batched single-transaction metric writes and automatic equidistant downsampling (>600 points) keep disk writes minimal and long-range charts smooth.
+- **Multi-Tab File Manager**:
+  - Browser-style **multi-tab** directory browsing with local state persistence and full-screen recursive drag-and-drop uploads.
+  - **Pre-Upload Diff List**: Displays detailed counts, prominent `(Will Overwrite)` alerts, and side-by-side size comparisons (`18.1KB <= 17.56KB`); supports copying full paths, clean long-filename/symlink rendering, and `os.lstat()` protection against symlink loops.
 
-- **Docker Container Smart Disaster Recovery Management**:
-  - Fixed multiple command injection vulnerabilities; added visual Mirror accelerator management. Pioneered an **automatic node failover retry** mechanism on image pull failures, ensuring rapid container deployment under constrained networks while intercepting false-positive errors.
+![Multi-Tab](https://raw.githubusercontent.com/clhome/bt_simple/master/文档/御风面板说明书/说明书.assets/image-20260605164326823.png)
 
-- **All-in-One Management**: Pre-integrated environments including OpenResty, MySQL, PHP, Redis, MongoDB, and more.
-- **Modular Plugin Architecture**: Highly decoupled functionality, installed on demand, supporting custom plugin development.
-- **Broad Compatibility**: Seamless one-click migration from **mdserver-web** or **Baota Panel (BT.CN)**.
+![File Manager](https://raw.githubusercontent.com/clhome/bt_simple/master/文档/御风面板说明书/说明书.assets/image-20260605164605516.png)
+
+- **Modal-Based Scheduled Tasks**:
+  - JSON import/export, fuzzy search, multi-field sorting, and cloud calendar policies (holidays, workdays, stock trading days).
+  - Critical system tasks (`[勿删]` prefix) are strictly protected from deletion/modification with a green "System Task" badge; log viewer features auto-expanding height, 5s auto-refresh, and instant popup on execution.
+
+![Cron Jobs](https://raw.githubusercontent.com/clhome/bt_simple/master/文档/御风面板说明书/说明书.assets/image-20260605163440643.png)
+
+### ⚡ 5. Peak Performance, Polish & Production Reliability
+
+- **Refined UI & Custom Navigation**: Frosted Glassmorphism dashboard cards with tactile micro-interactions; dashboard quick-launch software grid expanded to 6 columns (**up to 18 tools**); customizable left sidebar drag-and-drop ordering backed by in-memory cache + JSON persistence (zero disk I/O per page load).
+- **Lean Resource Footprint**:
+  - Modernized to jQuery 3.7.1 & CodeMirror 5.65.16; 336KB ECharts lazy-loaded only on Dashboard & Monitoring pages; Staticfile CDN with millisecond local fallback (fully usable offline/LAN).
+  - Non-blocking `getCpuInfo`, O(1) NIC stats extraction, process-level static OS/CPU caching, startup i18n scan removal (saving 15–25MB resident RAM), and incremental API caching (see `scripts/bench/README.md` for reproducible benchmarks).
+  - **Upgraded GitHub Mirror Speed Probe**: Switched to 512KB Range probes against fixed Release assets, direct-connection fast-pass, parallel mirror benchmarking, and 30-minute disk caching.
+- **Production Reliability & Self-Healing**:
+  - `panel_task.py` separates Watchdog / Heavy Tasks / Slow Patrol into 3 independent channels with worker auto-recovery and graceful `SIGTERM` shutdown; service stop scripts verify PID files & `/proc/<pid>/cmdline` to never kill unrelated host services.
+  - Per-`sid` WebSSH isolation with instant disconnect cleanup; automatic SQLite rollback on write errors; pre-upgrade disk-space checks and same-filesystem atomic swaps in `deploy.sh`.
+
+---
+
+## 🆕 Latest Updates
+
+> Performance percentages and speedup figures reflect **author local benchmarks under specific test conditions**; reproducible scripts are available in `scripts/bench/README.md`.
+
+- **Full-Project 5-Dimension Overhaul (2026-12)**: Completed comprehensive P0/P1/P2 hardening across **Security, Reliability, Stability, Resource Footprint, and Efficiency**:
+  - **Security**: Isolated plugin callback loading, Nginx/OpenResty config injection & redirect traversal fixes, audit/recycle-bin XSS escaping, CSRF enforcement under Basic Auth, trusted-proxy right-to-left `getClientIp`, SSRF blocking for `100.64.0.0/10`, `--` archive option-injection guards, and removal of CLI plaintext passwords in database/OpenResty plugins.
+  - **Reliability & Stability**: Strict PID/cmdline checks in stop scripts preventing host process misfires; removed shared mutable request state from site singleton; hardened 3-channel `panel_task.py` daemon with graceful shutdown; per-`sid` WebSSH cleanup; SQLite write-error rollback; atomic `deploy.sh` upgrades with disk space pre-checks.
+  - **Performance & Low Memory**: Eliminated uncached per-request DB/stat calls and `SELECT 1` probes; process-cached OS/CPU static info; single-transaction monitor inserts & >600-point downsampling; removed full i18n JSON scan at startup (saving 15–25MB RAM); background-tab polling pause, non-GPU circuit breaker, and fast-fail directory size calculation.
+- **Docker Live Container Resource Telemetry & UI Polish (2026-12)**: Added compact real-time CPU / Memory / Disk columns to the container list and detailed writable layer, virtual size, log size, Network I/O, and Disk I/O metrics in container details.
+- **Dashboard Traffic/IO Charts & Python Manager Polish (2026-12)**: Enlarged dashboard Network Traffic and Disk I/O charts for better readability; added built-in multilingual feature guides to the `uv`-powered Python Multi-Version Manager.
+- **OpenResty 1.31.9.1, Unified Online Version Sync & Service Self-Healing (2026-11~12)**:
+  - Added **OpenResty 1.31.9.1** (10 upstream security fixes) with a single shared build recipe; introduced the unified nightly task `[勿删]御风软件版本在线同步` (JDK + OpenResty) with 3-place upgrade hints and automatic post-upgrade UI refresh.
+  - Added pre-upgrade config checks, automatic rollback on start failure, binary version cross-verification, missing PHP stub self-healing, `flock` locking, and graceful orphan worker cleanup.
+  - Refactored GitHub mirror speed probes to 512KB Range parallel probing with 30-minute caching and direct-connection bypass.
+- **GPU Historical Monitoring, Journald Log Config & 18-Slot Dashboard Grid (2026-12)**:
+  - Added GPU metric persistence and historical charts on the Monitor page; added a dedicated "Log Config" menu in Disk Cleaner for live `systemd-journald` tuning; expanded dashboard quick software slots from 12 to 18.
+- **Yufeng OP Firewall 1.7.3 & F2B 1.3.0 Granular Site Controls (2026-11~12)**:
+  - Added per-site rule toggles, standalone `SCAN` column, footer "Config Self-Check / One-Click Repair", busy-state anti-double-click, post-save runtime verification against false successes, stopped-site config archiving, zero-downtime smooth reloads, Spring/Java/PHP honeypots coupled with F2B kernel banning, and official SEO crawler whitelists.
+- **Recent Milestone Plugins & Capabilities**:
+  - **Dashboard "Recent Login Logs" Security Audit**: Full-link Web & SSH login tracking with multi-channel IP geolocation, timezone adaptation, multi-filter modal, and 60s SWR instant load.
+    ![login_log](https://raw.githubusercontent.com/clhome/bt_simple/master/%E6%96%87%E6%A1%A3/%E5%BE%A1%E9%A3%8E%E9%9D%A2%E6%9D%BF%E8%AF%B4%E6%98%8E%E4%B9%A6/%E8%AF%B4%E6%98%8E%E4%B9%A6.assets/login_log.webp)
+  - **Yufeng Python Multi-Version Manager 1.0 (`uv`)**: Rapid multi-version Python provisioning, project `.venv` isolation, and anti-deletion guards.
+    ![python](https://raw.githubusercontent.com/clhome/bt_simple/master/%E6%96%87%E6%A1%A3/%E5%BE%A1%E9%A3%8E%E9%9D%A2%E6%9D%BF%E8%AF%B4%E6%98%8E%E4%B9%A6/%E8%AF%B4%E6%98%8E%E4%B9%A6.assets/python.webp)
+  - **Containerized PostgreSQL Manager 1.0**: Docker-isolated PostgreSQL instances with dynamic network toggles, online password/port edits, live CPU/RAM metrics, and automated hot backups.
+    ![pg_docker](https://raw.githubusercontent.com/clhome/bt_simple/master/%E6%96%87%E6%A1%A3/%E5%BE%A1%E9%A3%8E%E9%9D%A2%E6%9D%BF%E8%AF%B4%E6%98%8E%E4%B9%A6/%E8%AF%B4%E6%98%8E%E4%B9%A6.assets/pg_docker.webp)
+  - **Linux System Optimizer 1.0 & Docker Data-Root Hot Migration**: Visual system tuning and safe Docker storage migration with rollback.
+    ![System Optimization](https://raw.githubusercontent.com/clhome/bt_simple/master/%E6%96%87%E6%A1%A3/%E5%BE%A1%E9%A3%8E%E9%9D%A2%E6%9D%BF%E8%AF%B4%E6%98%8E%E4%B9%A6/%E8%AF%B4%E6%98%8E%E4%B9%A6.assets/linux_sys_opt.webp)
+    ![docker migration](https://raw.githubusercontent.com/clhome/bt_simple/master/%E6%96%87%E6%A1%A3/%E5%BE%A1%E9%A3%8E%E9%9D%A2%E6%9D%BF%E8%AF%B4%E6%98%8E%E4%B9%A6/%E8%AF%B4%E6%98%8E%E4%B9%A6.assets/一键迁移docker目录.webp)
+
+---
 
 ### Functional Outbound Network Request List
 
-The panel is **not zero network dependency**. The outbound requests listed below are functional (updates, environment provisioning, metadata queries). There are no telemetry backdoors or remote control channels in the codebase. However, **environments with strict egress controls, air-gapped networks, or intranet deployments should review each item prior to deployment**. Egress switches are provided in the panel settings: "Disable Third-Party Outbound Requests" (`disable_ext_net`, **default `no` = enabled**); when disabled, external queries gracefully return fallback values without making network calls. Installation telemetry can be disabled by setting `YF_NO_TELEMETRY=1`.
+BtSimple is **not zero network dependency**. All outbound requests below are strictly functional (updates, runtime provisioning, metadata lookups), with zero covert telemetry or remote control channels. **Air-gapped, intranet, or strict-egress environments should evaluate each item before deployment.** Panel Settings provides a "Disable Third-Party Outbound Requests" toggle (`disable_ext_net`, default `no`); installation counter telemetry can be disabled via `YF_NO_TELEMETRY=1`.
 
 | Scenario | Destination / Target | Description |
 | --- | --- | --- |
-| Panel Installation / Updates | `panel.yftec.top`, `raw.githubusercontent.com`, `gh-proxy.org` / `mirror.ghproxy.com` | `deploy.sh` pulls release archives and code; critical artifacts are verified via Ed25519 signatures |
-| Runtime Environment / Plugin Installation | Official distribution repositories, Aliyun / Tsinghua mirrors, Remi / sury / ondrej third-party repositories | Accessed on demand when installing PHP, MySQL, OpenResty, etc. |
-| Frontend Static Assets | Staticfile CDN | Core JS/CSS loads from CDN with automatic fallback to local server static files (**offline / LAN compatible**) |
-| Scheduled Tasks Holiday / Workday Policy | `timor.tech` Holiday API | Accessed only when cloud-based holiday calendar policies are configured |
-| Login Logs / Probe IP Geolocation | `ip-api.com`, `whois.pconline.com.cn`, `ipinfo.io` | Queries client IP geolocation with multi-channel automatic fallback; failures do not impact authentication |
-| Installation Complete Notice | `www.yftec.top` Counter API | Single request upon installation completion to retrieve "User #N" count; transmits standard browser headers without any server or panel data (origin IP visible to server). Disable with `YF_NO_TELEMETRY=1`. |
+| Panel Installation / Updates | `panel.yftec.top`, `raw.githubusercontent.com`, `gh-proxy.org` / `ghfast.top` (authoritative list in `scripts/proxies.list`) | `deploy.sh` fetches release archives and code; critical artifacts enforce Ed25519 signature checks |
+| Runtime / Plugin / Version Sync | Official distro repos, Aliyun / Tsinghua mirrors, Remi / sury / ondrej, `openresty.org`, `download.redis.io`, Adoptium API | Accessed on demand during environment installs or scheduled version syncs |
+| Frontend Static Assets | Staticfile CDN | Core JS/CSS loads from CDN with automatic local server fallback (**offline / LAN compatible**) |
+| Cron Holiday / Workday Policy | `timor.tech` Holiday API | Accessed only when cloud calendar policies are enabled |
+| Login Logs / Probe Geolocation | `ip-api.com`, `whois.pconline.com.cn`, `ipinfo.io` | Multi-channel fallback; failures never impact authentication |
+| Installation Complete Counter | `www.yftec.top` Counter API | Single request on install finish to display user count (no server/panel data sent; origin IP visible). Disable via `YF_NO_TELEMETRY=1`. |
 
 ---
 
 ## 🐧 System Compatibility
 
-> For the detailed per-component validation matrix (Panel / OpenResty / PHP versions / MySQL versions), refer to [`compatibility.md`](compatibility.md).
+> For the detailed per-component validation matrix (Panel / OpenResty / PHP / MySQL), see [`compatibility.md`](compatibility.md).
 
 ### ✅ Verified & Supported
 
@@ -136,92 +178,40 @@ The panel is **not zero network dependency**. The outbound requests listed below
 | Amazon Linux | Detection & installation adapted | ✅ | ✅ | ✅ | ✅ |
 | Anolis OS | Mapped to RHEL branch | ✅ | ✅ | ✅ | ✅ |
 
-> Debian derivatives like Deepin and Raspbian automatically follow the Debian branch via `ID_LIKE=debian`.
+> Debian derivatives (Deepin, Raspbian, etc.) automatically follow the Debian branch via `ID_LIKE=debian`.
 
-### ⚠️ Pending Adaptation / Unverified
+### ⚠️ Pending Adaptation & Component Version Policies
 
-The panel **can be installed and run** on the following distributions, but known gaps exist and they have not yet been fully included in the official validation matrix.
+The panel **can be installed and run** on the following distributions, though known gaps remain before full matrix certification.
 
-#### Debian 13 (trixie) — Installable, with 5 system package gaps adapted
+#### Debian 13 (trixie) — Core System Packages Adapted
 
-| Gap / Area | File Location | Status & Description |
+| Item | Location | Status & Description |
 | --- | --- | --- |
-| `libncurses5` / `libncurses5-dev` | ~~`scripts/install/debian.sh:69`~~ ✅ | Adapted: Debian 13 branch switches to `libncurses-dev` |
-| `libpcre3` / `libpcre3-dev` | ~~`scripts/install/debian.sh:73`~~ ✅ | Adapted: Debian 13 branch switches to `libpcre2-dev` |
-| `libaio1` | ~~`scripts/install/debian.sh:69`~~ ✅ | Adapted: Debian 13 branch switches to `libaio1t64` (symlink fallback preserved) |
-| `which` Command Dependency | ~49 calls across repository ✅ | Adapted: Debian 13 explicitly installs `which` package (idempotent) |
+| `libncurses5` / `libncurses5-dev` | ~~`scripts/install/debian.sh:69`~~ ✅ | Adapted: Debian 13 switches to `libncurses-dev` |
+| `libpcre3` / `libpcre3-dev` | ~~`scripts/install/debian.sh:73`~~ ✅ | Adapted: Debian 13 switches to `libpcre2-dev` |
+| `libaio1` | ~~`scripts/install/debian.sh:69`~~ ✅ | Adapted: Debian 13 switches to `libaio1t64` (symlink fallback preserved) |
+| `which` Command Dependency | ~49 calls across repo ✅ | Adapted: Debian 13 explicitly installs `which` (idempotent) |
 | Panel Update Detection | ~~`web/utils/system/update.py:34`~~ ✅ | Adapted: Prefers `packaging.version`, falls back to `distutils` |
-| Python 3.13 Dependency Branching | `requirements.txt` / `version/` ✅ | Adapted: Added `version/r3.13.txt`; 14 zero-reference legacy dependencies scheduled for cleanup |
-| MySQL Non-LTS Versions | `plugins/mysql/info.json` | **Delisted** (2026-10-27): 5.5/5.6 (EOL) and 8.2/8.3/9.0~9.4 (Innovation short-term releases) are no longer offered; only LTS releases are retained (5.7 / 8.0 / 8.4 / 9.7). Existing installations can upgrade to corresponding LTS with one click |
-| MariaDB Non-LTS Versions | `plugins/mariadb/info.json` | **Delisted** (2026-10-27): Only LTS releases retained (10.6 / 10.11 / 11.4 / 11.8). Rolling short-term versions (10.7~10.9, 11.0~11.3, 11.5~11.7, 12.x non-LTS) delisted; existing installations can upgrade to nearest series LTS |
-| Redis Version Selection | `plugins/redis/info.json` | **Converged into 3 series** (2026-10-28): Redis 7.2 (Default recommended) / 8.2 (LTS) / 6.2 (Lightweight). 12 patch versions removed from UI; panel automatically resolves chosen series to **its latest patch release** (e.g., 7.2 → 7.2.17) |
-| PHP Releases Below 8.2 | `plugins/php/info.json` | **Delisted / Minimum Enforced at PHP 8.2**: Out of strict security hardening against unpatched critical CVEs (such as CVE-2026-109618 / 109619), legacy releases below 8.2 (PHP 5.x, 7.x, 8.0, 8.1) are EOL and no longer offered for installation; only actively supported versions (PHP 8.2 / 8.3 / 8.4 / 8.5) are provided |
-| Docker Images | `docker/Dockerfile.debian13` ✅ | Adapted: Added `debian:13-slim` variant, retaining 12 as base |
+| Python 3.13 Dependency Branch | `requirements.txt` / `version/` ✅ | Adapted: Added `version/r3.13.txt` |
+| Docker Image | `docker/Dockerfile.debian13` ✅ | Adapted: Added `debian:13-slim` variant alongside Debian 12 base |
 
-> **MySQL Version Policy (2026-10-27)**: Installation catalog retains only **LTS** releases: `5.7`, `8.0`, `8.4`, and `9.7` (both 8.4 and 9.7 are official LTS; 8.2/8.3/9.0~9.4 are Innovation short-term releases supported only until the next innovation release, unsuitable for production; 5.5/5.6 are long EOL and require OpenSSL 1.0.x which fails to build against OpenSSL 3.x).
->
-> **Existing installations remain unaffected with one-click upgrade options**: The App Store marks delisted versions with a red "Delisted" badge and provides an "Upgrade to X" button (where X is the **same major branch LTS**: 5.5/5.6 → 5.7, 8.2/8.3 → 8.4, 9.0~9.4 → 9.7). Upgrading is optional. Clicking upgrade triggers `install.sh` to **first perform a full backup of `server/mysql` (including data)**. If backup fails, the upgrade halts immediately. If the new version fails to start or self-check, it **automatically rolls back** (restoring the previous directory). Cross-major version upgrades (5.x → 8.x/9.x) are refused due to data dictionary incompatibilities.
->
-> Test guards: `testsuite/test_mysql_min_install_branch.py`, `testsuite/test_mysql_lts_upgrade.py`.
+#### Runtime Component Version Policies (LTS & Security Baseline)
 
-> **MariaDB Version Policy (2026-10-27)**: Installation catalog retains only **LTS** releases: `10.6`, `10.11`, `11.4`, and `11.8` (verified via MariaDB REST API `downloads.mariadb.org/rest-api/mariadb/`). Delisted short-term releases provide **one-click upgrades** to the closest LTS: 10.7~10.9 → 10.11, 11.0~11.3 → 11.4, 11.5~11.7 → 11.8. MariaDB 10.6 maintenance ended on **2026-07-06**; the panel flags it as "Maintenance Ended" and suggests upgrading to 10.11.
->
-> Test guards: `testsuite/test_mariadb_lts_upgrade.py`.
+- **MySQL (LTS Only)**: Catalog retains **LTS** releases (`5.7` / `8.0` / `8.4` / `9.7`); EOL (5.5/5.6) and Innovation releases (8.2/8.3/9.0~9.4) are delisted. Existing installs receive a one-click **same-major LTS upgrade** (full `server/mysql` backup first, automatic rollback on start/check failure; cross-major upgrades refused). Guards: `testsuite/test_mysql_min_install_branch.py`, `testsuite/test_mysql_lts_upgrade.py`.
+- **MariaDB (LTS Only)**: Catalog retains **LTS** releases (`10.6` / `10.11` / `11.4` / `11.8`); Rolling releases are delisted with one-click nearest-LTS upgrades. `10.6` reached EOL on 2026-07-06 and prompts upgrading to `10.11`. Guard: `testsuite/test_mariadb_lts_upgrade.py`.
+- **Redis (3 Series with Auto Patch Resolution)**: Consolidated into **`7.2` (Recommended) / `8.2` (LTS) / `6.2` (Lightweight 512MB)**, dynamically resolved to the latest upstream patch via `web/core/redis_release_index.py` (12h cache + fallback). Same-major upgrades include backup & auto-rollback; downgrades and cross-major jumps are refused. Guard: `testsuite/test_redis_version_series.py`.
+- **PHP (Minimum 8.2 Security Baseline)**: To mitigate critical unpatched CVEs (e.g., CVE-2026-109618 / 109619), EOL branches below 8.2 (5.x / 7.x / 8.0 / 8.1) are delisted; only actively supported **`8.2` / `8.3` / `8.4` / `8.5`** are offered. Guards: `testsuite/test_php_cve_version_floor.py`, `testsuite/test_php_security_baseline.py`.
 
-> **Redis Version Policy (2026-10-28)**: Redis catalog consolidated into **3 series**: `7.2` (Classic stable / Open-source license / Production default), `8.2` (LTS / Long-term evolution), and `6.2` (Minimal lightweight / Suitable for 512MB RAM).
->
-> **Series-to-Patch Resolution**: Handled dynamically during installation (`web/core/redis_release_index.py`: crawls `download.redis.io/releases/` with 12h cache and fallback table; resolves 7.2 → `7.2.17`, 8.2 → `8.2.11`, 6.2 → `6.2.24`). Upstream patch releases require zero frontend changes.
->
-> **Safe Upgrades**: Same major version upgrades supported (`7.2.13` → upgrade to `7.2.17`; legacy `7.0.15`/`6.0.20`/`8.0.6` marked "Delisted" with upgrade paths). Upgrades perform: stop service → backup data + config (verifying disk space) → compile to temp prefix → replace binaries → start & verify `redis-server -v` → **auto rollback on any failure**. Downgrades are rejected to protect RDB/AOF compatibility.
->
-> Test guards: `testsuite/test_redis_version_series.py` (47 items).
+#### Other Pending Distributions
 
-> **PHP Version Policy (Effective 2026-10-22)**: For system-wide security hardening and mitigation of critical unpatched vulnerabilities (such as CVE-2026-109618 / 109619 "php2shell"), the panel strictly enforces **PHP 8.2 as the minimum supported version**. Legacy End-of-Life branches (PHP 5.2~5.6, 7.0~7.4, 8.0, 8.1) have been delisted and are no longer provided for installation. Existing workloads are recommended to migrate to actively maintained security baseline versions: `8.2`, `8.3`, `8.4`, or `8.5`.
->
-> Test guards: `testsuite/test_php_cve_version_floor.py` (P0-1 baseline guard), `testsuite/test_php_security_baseline.py` (P0-2 inspection testsuite).
-
-> **Completed Adaptations**: MySQL 5.7 / 8.x (`Install_dep_debain13()` uses gcc-12 toolchain), PHP 8.2+ modern security baseline versions, Swap plugin (switched to `shutil.which`).
-
-#### Debian 14 (forky) / Ubuntu 26.04 (resolute)
-
-Contains all Debian 13 considerations, plus:
-
-| Missing Item | Location | Description |
-| --- | --- | --- |
-| Toolchain adaptation | `plugins/mysql/versions/*/install.sh` | Currently only hardcoded `Install_dep_debain13()`; newer versions lack dedicated branches |
-| t64 Library Rename | `scripts/install/ubuntu.sh:60` | Same `libaio1` → `libaio1t64` transition |
-| Third-Party Repository Verification | `plugins/php-apt/install.sh:101` | sury (Debian) / ondrej (Ubuntu) coverage on newest versions unverified |
-
-#### CentOS / AlmaLinux / Rocky 10 (EL10)
-
-| Missing Item | Location | Description |
-| --- | --- | --- |
-| Remi Repository Hardcoded el9 | `scripts/install/rhel.sh:52` | Exact match on `VERSION_ID == "9"`; EL10 does not automatically install Remi repository |
-| EPEL / Remi el10 Availability | — | Awaiting confirmation of official el10 package availability |
-| Package List Branching | `scripts/install/rhel.sh:170+` | Uses `VERSION_ID >= 8`; package name changes in el10 not yet addressed |
-
-#### Fedora 33+ / openEuler 24.x and Newer
-
-| Missing Item | Description |
+| Distribution | Known Gaps & Notes |
 | --- | --- |
-| Validation Matrix Coverage | `compatibility.md` currently covers Fedora 31/32 and openEuler 22.03 |
-| Third-Party Repositories | `plugins/php-yum/install.sh:73` dynamically constructs Remi URLs, but newer Fedora releases are unverified |
-
-#### Alpine Linux
-
-| Missing Item | Location | Description |
-| --- | --- | --- |
-| OS Identification | `scripts/getos.sh` | Lacks `Alpine` branch; identified as `unknow` |
-| Plugin Ecosystem | `scripts/install/alpine.sh` | Base script exists, but PHP / MySQL / OpenResty plugins unverified |
-
-#### Aliyun / Alibaba Cloud Linux
-
-| Missing Item | Location | Description |
-| --- | --- | --- |
-| Missing Installation Script | `scripts/install/` | `getos.sh:25` outputs `OSNAME=aliyun`, but **`aliyun.sh` is missing**, causing installation failure |
-| Inconsistent Detection | `scripts/install.sh` | Main installer lacks an `Aliyun` branch |
-
-> Alibaba Cloud: Systems based on Anolis are mapped to RHEL and work normally. If `/etc/os-release` specifies `ID=alinux` or `ID=aliyun`, `scripts/install/aliyun.sh` should be created (or symlinked to `rhel.sh`).
+| **Debian 14 / Ubuntu 26.04** | Inherits Debian 13 notes; MySQL toolchain branch hardcoded to Debian 13, `libaio1t64` rename in `scripts/install/ubuntu.sh`, sury/ondrej coverage unverified |
+| **EL10 (CentOS/Alma/Rocky 10)** | `scripts/install/rhel.sh` hardcodes Remi `el9`; EL10 package lists & third-party repo availability pending |
+| **Fedora 33+ / openEuler 24.x+** | Not yet in `compatibility.md` validation matrix; newer Remi repos unverified |
+| **Alpine Linux** | `scripts/getos.sh` lacks an `Alpine` branch; plugin ecosystem unverified |
+| **Aliyun / Alibaba Cloud Linux** | Anolis-based images map to RHEL automatically; `ID=alinux`/`aliyun` requires `scripts/install/aliyun.sh` (can symlink to `rhel.sh`) |
 
 ### ❌ Explicitly Unsupported (EOL)
 
@@ -234,49 +224,9 @@ Contains all Debian 13 considerations, plus:
 
 ### ⏳ Python <3.9 Deprecation Schedule
 
-Python <3.9 branches (preserved for compatibility with CentOS 7, Debian 10, etc.) are maintained as **transitional compatibility** and are scheduled for **End of Life on 2027-06-30**: all `python_version < '3.9'` dependency branches in `requirements.txt` (flask, Werkzeug, pyOpenSSL, cryptography) will be removed. CentOS 7 and Debian 10 upstream are both EOL with no security patches. Users on Python <3.9 are urged to upgrade to **Python ≥3.9** prior to this date.
+Transitional Python <3.9 support (for CentOS 7 / Debian 10) is scheduled for **End of Life on 2027-06-30**, when all `python_version < '3.9'` branches in `requirements.txt` will be removed. Please upgrade to **Python ≥3.9** before this date.
 
-### 🧭 Architectural Direction on Compatibility
-
-The common root cause of version gaps is the "patch-per-version" approach (`Install_dep_debain13()`, `VERSION_ID == "13"`). The comprehensive upgrade strategy is outlined in [`文档/Debian-Ubuntu全版本适配方案.md`](文档/Debian-Ubuntu全版本适配方案.md): shifting from "version enumeration" to "capability detection" using declarative dependency manifests + runtime resolution.
-
----
-
-## 🆕 Latest Updates
-
-> Note: Performance metrics and speedup multiples below reflect **author local benchmarks under specific test environments** and vary by hardware specifications and dataset sizes. Reference benchmarks in `scripts/bench/README.md`.
-
-- **Major Security Plugin Upgrades**: Comprehensive upgrade of "Yufeng OP Firewall 1.6 (Enterprise Web Application Firewall)" and "Yufeng F2B Firewall 1.3.0 (Fail2ban Kernel-Level Co-Defense)":
-  - **New High-Risk Vulnerability Honeypots & Signature Defense**: In response to recently disclosed critical vulnerabilities including Spring Boot DevTools Remote Restart Class Upload RCE (CVE-2026-40972), Spring Framework Static Resource Path Traversal (CVE-2026-41843), and PHP2Shell, added comprehensive Java / Spring decoy paths to `op_waf` honeypot configuration: `/.~~spring-boot!~/`, `/.~~spring-boot!~/restart`, `/WEB-INF/web.xml`, `/WEB-INF/classes/`, `/META-INF/`, `/application.yml`, `/application.properties`, `/actuator/env`, `/actuator/heapdump`, `/actuator/gateway`, `/actuator/jolokia`.
-  - **Seamless Safe Rule Upgrade & Merge for Existing Users**: Built-in `upgradeRules()` smart merge engine automatically compares and incrementally appends newly added official vulnerability signatures and honeypot endpoints upon upgrade, **100% preserving user-defined custom rules and custom honeypot paths without overwriting**, while strictly retaining user disabled/enabled rule states.
-  - **Application-Layer & Kernel-Layer All-Port Co-Defense**: When automated scanners or exploit scripts touch any honeypot decoy, the application layer immediately penalizes the IP with 100 reputation points (resetting reputation to zero) and drops connections for 24 hours. When `ban_sync` is enabled, the IP is instantly dispatched to Yufeng F2B Firewall (Fail2ban) to physically block all ports at the Linux kernel level (iptables/nftables), dropping TCP handshakes completely.
-  - **Installation & Upgrade Script Hardening**: Refactored `install.sh` for both `op_waf` and `fail2ban` to cleanly dispatch `install`, `update`, and `upgrade` actions, eliminating uninstallation risks during updates.
-  - **80%+ Disk I/O Reduction & 90%+ CC Protection CPU Drop**: Rebuilt asynchronous SQLite batch persistence (3-second batching + automatic handle recycling) and OpenResty native C-level MD5 request fingerprints, eliminating disk lock contention while drastically freeing CPU cycles.
-  - **Kernel-Level Stability**: Fixed memory allocations and linked-list deallocations in GeoIP / MaxMindDB FFI pointers, eliminating OpenResty worker segfaults.
-  - **Honeypot Fast-Path Filtering**: Optimized honeypot path matching for high-throughput regular traffic.
-- **New Feature**: "Recent Login Logs" & Security Audit System on Dashboard:
-  ![login_log](https://raw.githubusercontent.com/clhome/bt_simple/master/%E6%96%87%E6%A1%A3/%E5%BE%A1%E9%A3%8E%E9%9D%A2%E6%9D%BF%E8%AF%B4%E6%98%8E%E4%B9%A6/%E8%AF%B4%E6%98%8E%E4%B9%A6.assets/login_log.webp)
-  - **Full-Link Login Tracking**: Records Web panel (regular login, 2FA, security entrance) and SSH terminal login events (successes and failures).
-  - **Intelligent IP Geolocation**: Multi-channel geolocation resolution with local anti-pollution caching, displaying locations and method badges.
-  - **Multi-Dimensional Audit Modal**: Layer modal offering multi-condition filtering by method (Web/SSH) and status (Success/Failure) with pagination.
-  - **Client Timezone Adaptation & SWR Instant Load**: Formatted to browser timezone; uses 60s session-level SWR caching for 0ms flicker-free tab switches.
-- **New Plugin**: "Yufeng Python Multi-Version Manager 1.0", built on `uv` for fast, non-intrusive Python version and virtual environment management. One-click multi-version installation with total environment isolation; automated `.venv` creation using project names as terminal prompts; anti-deletion safeguards.
-  ![python](https://raw.githubusercontent.com/clhome/bt_simple/master/%E6%96%87%E6%A1%A3/%E5%BE%A1%E9%A3%8E%E9%9D%A2%E6%9D%BF%E8%AF%B4%E6%98%8E%E4%B9%A6/%E8%AF%B4%E6%98%8E%E4%B9%A6.assets/python.webp)
-- **New Plugin**: "PostgreSQL Containerized Management Plugin 1.0", offering one-click deployment of Docker-isolated PostgreSQL instances with dynamic public/private network boundaries (0.0.0.0 / 127.0.0.1 toggle), automated daily/weekly lock-free hot backups, and manual restore.
-  ![pg_docker](https://raw.githubusercontent.com/clhome/bt_simple/master/%E6%96%87%E6%A1%A3/%E5%BE%A1%E9%A3%8E%E9%9D%A2%E6%9D%BF%E8%AF%B4%E6%98%8E%E4%B9%A6/%E8%AF%B4%E6%98%8E%E4%B9%A6.assets/pg_docker.webp)
-- **Plugin Update**: Completed "Yufeng Linux System Optimization Plugin 1.0" with enhanced visual feedback.
-
-![System Optimization](https://raw.githubusercontent.com/clhome/bt_simple/master/%E6%96%87%E6%A1%A3/%E5%BE%A1%E9%A3%8E%E9%9D%A2%E6%9D%BF%E8%AF%B4%E6%98%8E%E4%B9%A6/%E8%AF%B4%E6%98%8E%E4%B9%A6.assets/linux_sys_opt.webp)
-
-- **Feature Optimizations**:
-  - Docker plugin storage control: visual breakdown of root directory, images, and container storage; one-click Docker data directory hot migration with disk space pre-checks and rollback.
-    ![docker migration](https://raw.githubusercontent.com/clhome/bt_simple/master/%E6%96%87%E6%A1%A3/%E5%BE%A1%E9%A3%8E%E9%9D%A2%E6%9D%BF%E8%AF%B4%E6%98%8E%E4%B9%A6/%E8%AF%B4%E6%98%8E%E4%B9%A6.assets/一键迁移docker目录.webp)
-  - PostgreSQL container plugin (`pg_docker`): added "Modify Configuration" supporting random password generation, database password and host port modification with automatic container restart; conflict pre-detection on port changes; live CPU and memory metrics in instance lists.
-  - Scheduled task logs now display corresponding task names; improved file manager rendering of long filenames and symlinks; added "Copy Full Path" in file menus.
-- **Bug Fixes**: Fixed parsing errors during Docker image retrieval.
-- **Hardware Monitoring & Connectivity**: Added GPU status on dashboard and system monitoring; SSH key management; fixed SSH terminal compatibility on newer Ubuntu releases; enhanced SSH and ping probe robustness.
-- **Security & Core Optimization**: Salt machine fingerprint binding; refactored file listing sorting using `os.lstat()` to prevent symlink cycle crashes (HTTP 500); deployment script refinements.
-- **Critical Fixes**: Fixed 2FA verification bugs, resolved duplicate dependency installations during Baota migration, and corrected legacy config read issues on initial MySQL installations.
+> 🧭 **Compatibility Direction**: Transitioning from hardcoded version branches to capability detection + declarative manifests—see [`文档/Debian-Ubuntu全版本适配方案.md`](文档/Debian-Ubuntu全版本适配方案.md).
 
 ---
 
@@ -286,7 +236,7 @@ The common root cause of version gaps is the "patch-per-version" approach (`Inst
 
 #### Dedicated Server Installation (Recommended)
 
-Single command to install, upgrade, or migrate. Automatically detects geographic region and routes to the fastest mirror:
+Single command to install, upgrade, or migrate with automatic region detection and mirror routing:
 
 ```bash
 curl https://panel.yftec.top/deploy.sh | bash
@@ -294,15 +244,11 @@ curl https://panel.yftec.top/deploy.sh | bash
 
 #### GitHub Direct Installation
 
-If the dedicated server is temporarily unreachable, install directly via GitHub:
-
 ```bash
 curl https://raw.githubusercontent.com/clhome/bt_simple/refs/heads/master/deploy.sh | bash
 ```
 
 #### 🇨🇳 Mainland China Mirror Proxy
-
-If GitHub is inaccessible from your server, use the domestic proxy mirror:
 
 ```bash
 curl https://gh-proxy.org/https://raw.githubusercontent.com/clhome/bt_simple/refs/heads/master/deploy.sh | bash
@@ -310,106 +256,83 @@ curl https://gh-proxy.org/https://raw.githubusercontent.com/clhome/bt_simple/ref
 
 #### 🔐 Pre-Installation Verification (Strongly Recommended)
 
-`deploy.sh` executes with **root** privileges. Verify its SHA256 hash before executing to ensure transport integrity:
+`deploy.sh` runs as **root**. Always verify its SHA-256 checksum before executing:
 
 ```bash
-# 1) Download script without executing
+# 1) Download without executing
 curl -fsSLo deploy.sh https://raw.githubusercontent.com/clhome/bt_simple/refs/heads/master/deploy.sh
-# 2) Calculate local SHA256
+# 2) Compute local SHA-256
 sha256sum deploy.sh
-# 3) Compare against deploy.sh.sha256 from the matching release; execute only if identical
+# 3) Compare against deploy.sh.sha256 from the matching GitHub Release before running
 bash deploy.sh
 ```
 
-Expected hash source: Each project Release includes `deploy.sh.sha256` (generated by the release workflow alongside `SHA256SUMS` and signatures). Always download from the official GitHub Release corresponding to your target version; do not trust third-party mirror hashes.
+> Installation is **fail-closed** by default: `deploy.sh` verifies Ed25519 signatures on signed release packages and aborts if verification fails or the public key is missing. Only in verified signature-free environments should you explicitly bypass with `YF_REQUIRE_SIGNATURE=0 bash deploy.sh` (logged to `/var/log/bt_simple_deploy.log`).
 
-> The installation pipeline enforces fail-closed verification: `deploy.sh` prioritizes **signed** release archives verified with Ed25519 signatures. If signature verification fails or the public key is missing, installation halts. Only in verified signature-free environments should validation be bypassed with `YF_REQUIRE_SIGNATURE=0 bash deploy.sh` (logged to `/var/log/bt_simple_deploy.log`).
+#### Smooth Migration from Baota Panel (BT.CN) 🚀
 
-#### Smooth Migration & Seamless Data Takeover from Baota Panel (BT.CN) 🚀
-
-BtSimple offers maximum compatibility for Baota Panel users, ensuring migration is safe, clean, and capable of immediately taking over existing databases and site data:
-
-1. **Intelligent Environment Analysis**: Before stopping Baota services, the deployment script scans and records installed versions of `MySQL`, `Redis`, `OpenResty`, `PHP`, and `PostgreSQL`, and installs necessary restore utilities like `zstd` and `unzip`.
-2. **Safe Isolation & Conflict Prevention**: Halts old MySQL services completely to avoid lock conflicts; isolates conflicting physical directories into backups (e.g., `mysql_bt_bak`); removes blocking `user.ini` files and restores them via internal mechanisms.
-3. **Automatic Website List Import**: Scans and parses old Baota databases, automatically importing site records (names, paths, notes, creation dates) into BtSimple's database.
-4. **MySQL Database Migration**:
-   The migration script creates an automated database backup. To ensure data integrity, **the source and target MySQL versions must be identical**. Migration can be executed via [Panel Settings -> Database Migration] or via the CLI:
-   *Caution: Migration will overwrite current database contents. Proceed carefully.*
+1. **Intelligent Environment Analysis**: Scans installed `MySQL`, `Redis`, `OpenResty`, `PHP`, and `PostgreSQL` versions before stopping Baota services and installs required utilities (`zstd`, `unzip`).
+2. **Safe Isolation & Conflict Prevention**: Cleanly stops old MySQL to avoid locks, backs up conflicting directories (e.g., `mysql_bt_bak`), and cleans blocking `user.ini` files.
+3. **Automatic Website List Import**: Parses Baota's database and imports site records (names, paths, notes, timestamps) into BtSimple.
+4. **MySQL Database Migration**: Requires **matching source and target MySQL versions**. Run via `[Panel Settings -> Database Migration]` or CLI *(Caution: overwrites current database)*:
 
    ```bash
    bs migrate_restore
-   # Or run `bs` interactive CLI and select option (30) "Restore Baota software data (Migration Takeover)"
+   # Or run `yf` / `bs` and select (30) Restore BT MySQL Data
    ```
 
 ### 2. Backup and Rollback
 
-Security and stability are fundamental to BtSimple. Always backup critical data before major updates or migrations.
-
 #### Manual Backup (Recommended)
 
 ```bash
-# Backup panel database and configuration files
 tar -czf /www/backup/bt_simple_data_$(date +%Y%m%d).tar.gz /www/server/yufeng_panel/data
 ```
 
-#### Automated Panel Database Backup and Restore
+#### Automated Panel Database Backup & Restore
 
-The panel database `data/panel.db` (containing sites, users, scheduled tasks, and settings) is **automatically backed up daily** by the task daemon, retaining the latest 14 snapshots:
+The panel database `data/panel.db` is **automatically backed up daily** by the task daemon (retaining the latest 14 snapshots):
 
-- Backup Directory: `/www/backup/panel_db/` (located under the panel's configured `backup_path`, alongside `site` and `database` backups).
-- Filename Pattern: `panel_db_YYYYmmdd_HHMMSS.db`. Older backups exceeding retention are automatically purged.
-- Generates consistent snapshots via SQLite Online Backup API (**not** a raw file copy, preventing corrupted transactions in WAL mode).
-- Manual trigger: `python3 panel_task.py backup_panel_db` (non-zero exit on failure).
+- Directory: `/www/backup/panel_db/` (`panel_db_YYYYmmdd_HHMMSS.db`), created via SQLite Online Backup API.
+- Manual trigger: `python3 panel_task.py backup_panel_db`.
 
-Restoration Procedure (**panel must be stopped before replacing**):
+Restore steps (**stop the panel before replacing**):
 
 ```bash
-bs stop                                                      # 1. Stop panel and task daemon
-cd /www/server/yufeng_panel/data                             # 2. Remove old WAL/SHM files to prevent
-rm -f panel.db-wal panel.db-shm panel.db-journal             #    replaying stale transactions into new DB
-mv panel.db panel.db.broken                                  # 3. Preserve broken DB (recommended)
-cp /www/backup/panel_db/panel_db_20260101_030000.db panel.db # 4. Overwrite with backup snapshot
-chown www:www panel.db                                       #    Ensure correct ownership
-bs start                                                     # 5. Start panel and verify data
+yf stop                                                      # 1. Stop panel & task daemon
+cd /www/server/yufeng_panel/data                             # 2. Clear stale journal/lock files
+rm -f panel.db-wal panel.db-shm panel.db-journal
+mv panel.db panel.db.broken                                  # 3. Archive broken DB (recommended)
+cp /www/backup/panel_db/panel_db_20260101_030000.db panel.db # 4. Restore from snapshot
+chown www:www panel.db                                       #    Preserve ownership
+yf start                                                     # 5. Start panel & verify
 ```
 
-> The backup snapshot is self-consistent; **do not** combine it with stale `-wal` files. Retaining old `-wal`/`-shm` files may result in data regression or `database disk image is malformed` errors.
-
-#### One-Click Rollback (via Deployment Script)
-
-If compatibility issues arise after migration, quickly restore previous panel states:
+#### One-Click Rollback & Uninstallation
 
 ```bash
-# Rollback to pre-migration mdserver-web state
+# Roll back to the previous stable panel version (creates a reversible pre-rollback snapshot)
+yf rollback
+
+# Roll back to pre-migration mdserver-web / Baota Panel state
 bash deploy.sh rollback_mw
-
-# Rollback to pre-migration Baota Panel state
 bash deploy.sh rollback_bt
-```
 
-#### One-Click Uninstallation
-
-To remove the panel (website files are preserved):
-
-```bash
-# Option 1: Via deployment script
+# Uninstall panel (preserves website files)
 bash deploy.sh uninstall
-
-# Option 2: Via system command
-bs uninstall
+# Or
+yf uninstall
 ```
 
-### 3. Command Line Interface (CLI)
+### 3. Command Line Interface (`yf`)
 
-The panel includes the powerful `yf` CLI (fully compatible with aliases `bs` and `mw`) for rapid terminal operations:
+The built-in `yf` CLI (aliased to `bs` and `mw`) simplifies SSH administration:
 
-- `yf default`: View default panel login credentials, security entrance, and URLs.
-- `yf stop / start / restart`: Service lifecycle management.
-- `yf update`: Check for and apply panel updates.
-- `yf proxy`: Configure single-port (80/443) panel & website coexistence (interactive wizard).
-- `yf proxy status`: Health check single-port reverse proxy and Nginx configurations.
-- `yf proxy off`: Disable single-port coexistence and restore original site vhosts.
-- `yf repair`: Panel self-check and auto-repair (services, database, permissions, proxy coexist).
+- `yf default`: Display default login credentials, security entrance, and URLs.
+- `yf stop / start / restart`: Panel service lifecycle control.
+- `yf update` / `yf rollback`: Safe incremental upgrade and one-click rollback.
+- `yf proxy` / `yf proxy status` / `yf proxy off`: Single-port (80/443) coexistence wizard, health check, and disable.
+- `yf repair`: Self-check and one-click repair (database, services, permissions, proxy coexistence).
 
 ```sh
 root@debian:/root# yf
@@ -435,102 +358,70 @@ root@debian:/root# yf
 Please enter command number:
 ```
 
-### 4. Plugin Lossless Upgrade & Version Self-Healing Engine
+### 4. Plugin Lossless Upgrade & Version Self-Healing
 
-To resolve configuration incompatibilities, missing table columns, PID misdetections, daemon deadlocks, and missing dynamic libraries during version upgrades, BtSimple introduces a **"Major Version Transition Single-Pass Self-Healing Migration"** engine across core plugins (MySQL, MariaDB, Redis, PHP, PHP-APT, PHP-YUM, etc.):
+Core service plugins (MySQL, MariaDB, Redis, PHP, PHP-APT, PHP-YUM) feature a **Single-Pass Self-Healing Migration** engine:
 
-- **Fully Automated (Zero Manual Intervention)**: When upgrading from legacy branches (e.g., `master` 1.x) to modern releases (e.g., `i18n` 2.x), accessing the panel, refreshing status probes, or starting services automatically triggers a single-pass self-healing routine. It patches SQLite schemas (e.g., adding `rw` permission columns), calibrates Systemd services and PID paths, injects complete dynamic library paths (`LD_LIBRARY_PATH`), repairs runtime directories (e.g., `/run/php`), and clears orphaned sockets. Once completed, a persistent version marker is recorded, ensuring **0ms performance overhead** on subsequent requests.
-- **CLI Manual Inspection & Self-Healing**:
-  To execute upgrade checks and environment self-healing directly from the terminal after pulling code:
+- **Fully Automated**: Runs once automatically on first access/start after a major upgrade—patching SQLite schemas, calibrating Systemd units & PIDs, hardening `LD_LIBRARY_PATH`, and clearing orphan sockets—with zero ongoing overhead.
+- **Zero-Touch Data Protection**: Strictly prohibits wiping/renaming existing MySQL/MariaDB data directories or overwriting user `redis.conf`, `php.ini`, `php-fpm.conf`, and pool configs.
+- **Manual CLI Trigger**:
 
   ```bash
-  # MySQL Plugin: Check version upgrade and run single-pass self-healing
+  # Check version transition and run single-pass self-healing (0-cost no-op if current)
   python3 plugins/mysql/index.py check_plugin_upgrade
-  # Or generate a full environment self-healing report
-  python3 plugins/mysql/index.py upgrade_self_healing
-  
-  # MariaDB Plugin: Check version upgrade and run single-pass self-healing
   python3 plugins/mariadb/index.py check_plugin_upgrade
-  # Or generate a full environment self-healing report
-  python3 plugins/mariadb/index.py upgrade_self_healing
-  
-  # Redis Plugin: Check version upgrade and self-heal (systemd calibration, conflict cleanup, PID repair)
   python3 plugins/redis/index.py check_plugin_upgrade
-  # Or generate a full environment self-healing report
-  python3 plugins/redis/index.py upgrade_self_healing
-  
-  # PHP Source Plugin: Version upgrade check & self-healing (failover recovery, library hardening, socket cleanup)
   python3 plugins/php/index.py check_plugin_upgrade
-  # Or trigger self-healing for all / specific version (e.g., 74, 80, 81)
-  python3 plugins/php/index.py upgrade_self_healing
-  
-  # PHP-APT Plugin (Debian/Ubuntu): Runtime environment repair, reset systemd failed states, clear orphan sockets
   python3 plugins/php-apt/index.py check_plugin_upgrade
-  python3 plugins/php-apt/index.py upgrade_self_healing
-  
-  # PHP-YUM Plugin (RHEL/CentOS/Rocky): Remi runtime repair, reset systemd failed states, clear orphan sockets
   python3 plugins/php-yum/index.py check_plugin_upgrade
-  python3 plugins/php-yum/index.py upgrade_self_healing
+  # Replace check_plugin_upgrade with upgrade_self_healing for a full manual report
   ```
-
-- **Zero-Touch Production Data & Configuration Safeguards**:
-  - MySQL / MariaDB: When system or user databases exist, **emptying or renaming data directories (e.g., `/www/server/mysql/data`) is strictly prohibited**;
-  - Redis: When an existing configuration file is present, **overwriting `redis.conf` is strictly prohibited, preserving 100% of custom passwords, ports, and parameters**;
-  - PHP Family: Self-healing **never overwrites user `php.ini`, `php-fpm.conf`, or pool configurations, keeping compiled extensions fully operational**.
 
 ---
 
 ## 👨‍💻 Development Guide
 
-BtSimple welcomes contributions from developers. The architecture is straightforward and easy to navigate.
+Contributions are welcome! The codebase is modular and easy to navigate.
 
 ### Directory Structure
 
-- `web/`: Panel frontend assets and backend application logic (built with Flask).
-- `plugins/`: Storage directory for all plugins. Each plugin contains independent shell scripts and UI configurations.
-- `scripts/`: Installation, uninstallation, maintenance, and utility scripts.
+- `web/`: Panel frontend & backend core (Flask + Gunicorn `gthread`).
+- `plugins/`: Modular plugins (`info.json`, `install.sh`, `index.py`, UI templates, and 6-language i18n packs).
+- `scripts/`: Installation, uninstallation, mirror probing, version sync, and maintenance scripts.
+- `testsuite/`: Automated test & static quality gate suite (run `python testsuite/run_all.py --static` before committing).
 
 ### Plugin Development Workflow
 
-1. Create a new plugin folder referencing `plugins/simple-plugin`.
-2. Author `info.json` defining plugin metadata and supported operations.
-3. Write `install.sh` implementing automated installation and uninstallation logic.
-4. Write `index.py` handling plugin backend logic and service lifecycle hooks.
+1. Create a plugin directory referencing `plugins/simple-plugin`.
+2. Define metadata and version catalog in `info.json`.
+3. Implement installation, upgrade, and removal logic in `install.sh`.
+4. Implement backend actions in `index.py` and keep all 6 language files under `lang/` in sync.
 
 ### Plugin Major Version Migration Pipeline
 
-When modifying configurations, altering SQLite schemas (adding/removing columns), or reloading Systemd daemons in plugins, adopt the **Single-Pass Self-Healing Migration Pattern** aligned with MySQL/MariaDB to avoid redundant checks on every API call:
+For schema updates, config calibrations, or Systemd reloads across major versions, adopt the single-pass migration pattern:
 
-1. **Define Plugin Version and Marker File**:
-   ```python
-   CURRENT_PLUGIN_VERSION = '2.0'
-   
-   def getPluginVersionFile():
-       return getPluginDir() + '/plugin_version.pl'
-   ```
-2. **Register Migration Pipeline**:
-   ```python
-   def _migrate_1_to_2(version=''):
-       # Execute database ALTER TABLE, config calibrations, etc.
-       return upgradeSelfHealing(version)
-   
-   # Migration pipeline: (target_version, migration_function)
-   # Future steps (e.g., 2.1, 3.0) can be appended sequentially
-   PLUGIN_MIGRATION_STEPS = [
-       ('2.0', _migrate_1_to_2),
-       # ('3.0', _migrate_2_to_3),
-   ]
-   ```
-3. **Implement Upgrade Check Function `checkPluginUpgrade`**:
-   - Read installed version; if `installed_version < target_version`, execute pipeline steps sequentially;
-   - Atomically persist the new version number upon success, ensuring execution runs **only once per upgrade**;
-   - Invoke in `status()` entrypoints, initialization routines, and `install.sh` upgrade branches.
+```python
+CURRENT_PLUGIN_VERSION = '2.0'
+
+def getPluginVersionFile():
+    return getPluginDir() + '/plugin_version.pl'
+
+def _migrate_1_to_2(version=''):
+    return upgradeSelfHealing(version)
+
+PLUGIN_MIGRATION_STEPS = [
+    ('2.0', _migrate_1_to_2),
+]
+```
+
+Invoke `checkPluginUpgrade()` in `status()`, initialization routines, and `install.sh` upgrade branches; atomically persist the new version marker upon completion.
 
 ### Coding Principles
 
-- **Keep It Simple**: Avoid premature abstraction and over-engineering.
-- **Fact-First**: Verify thoroughly with test suites before submitting PRs.
-- **Security First**: Always sanitize shell commands using the built-in `yf.shlex_quote` utility.
+- **Keep It Simple**: Follow KISS and avoid unnecessary abstraction.
+- **Fact-First**: Ensure static gates and relevant regression tests pass before submitting PRs.
+- **Security First**: Prefer argument-list execution (`shell=False`), validate path boundaries, and sanitize all external inputs.
 
 ---
 
@@ -538,27 +429,26 @@ When modifying configurations, altering SQLite schemas (adding/removing columns)
 
 ### Advantages
 
-- **High Transparency**: Open-source with clean, readable code; administrators maintain full visibility over server operations.
-- **Outstanding Performance**: Built with native Python, free from unnecessary background polling daemons, delivering near-instant responses.
-- **Smooth Migration**: The industry's smoothest transition path from legacy mdserver-web and Baota Panel (BT.CN).
-- **Hardened Security**: Systematically audited and patched against known vulnerabilities, offering enterprise-grade baseline protection.
+- **High Transparency**: Fully open-source and clean codebase—administrators retain complete visibility.
+- **Outstanding Performance**: Lightweight Python architecture with minimal memory usage and snappy UI response.
+- **Smooth Migration**: Best-in-class migration and rollback paths for mdserver-web and Baota Panel users.
+- **Hardened Security**: Systematically audited across 5 engineering dimensions for production-grade defense.
 
 ### Limitations
 
-- **Ecosystem Breadth**: Fewer total plugins compared to long-standing commercial panels, though covering 90%+ of standard server administration needs.
+- **Ecosystem Breadth**: Fewer third-party plugins than legacy commercial panels, though covering 90%+ of standard hosting and ops workflows.
 
 ---
 
 ## 🌟 Future Roadmap
 
-1. **Cache Strategy Optimization**: Implement higher-efficiency persistent caching to further accelerate UI responses under concurrency.
-2. **Deep Monitoring Enhancements**: Finer-grained resource monitoring metrics, trends, and automated anomaly alert notifications.
-3. **App Store Expansion**: Enhanced native support for Node.js, Go, and advanced Docker application templates.
-4. **Automated Static Security Audits**: Integrate stricter static security analyzers into CI/CD for continuous vulnerability prevention.
+1. **Declarative Distro Adaptation**: Evolve from version-specific branches to capability probing and declarative dependency manifests for faster Debian 14 / EL10 support.
+2. **Deep Monitoring & Smart Alerts**: Expand granular resource trend analytics and multi-channel anomaly notifications.
+3. **Modern App Ecosystem**: Broaden native templates for container orchestration, Node.js, and Go runtimes.
+4. **Continuous Security Gates**: Further strengthen CI/CD static analysis, dependency auditing, and zero-trust release pipelines.
 
 ---
 
 **Yufeng Panel (BtSimple)** is dedicated to bringing transparency, security, and simplicity back to Linux server management. Thank you to all our users and contributors!
 
-[English Documentation](README.md) | [Chinese Documentation](README_cn.md) | [GitHub Repository](https://github.com/clhome/bt_simple) | [📖 Beginner's Manual (Chinese)](文档/御风面板说明书/说明书.md) | [Wiki Documentation](https://github.com/clhome/bt_simple/wiki)
-
+[English Documentation](README.md) | [简体中文文档](README_cn.md) | [GitHub Repository](https://github.com/clhome/bt_simple) | [📖 Beginner's Manual (Chinese)](文档/御风面板说明书/说明书.md) | [Wiki Documentation](https://github.com/clhome/bt_simple/wiki)
