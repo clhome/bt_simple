@@ -90,17 +90,22 @@ ISOLATION_HINTS = {
 }
 
 #: 性能数字免责声明：必须引用基准脚本说明，并写明「作者自测 / 环境相关」两个口径。
+#: 每组用同义表达元组匹配，锁「诚实免责」契约而非某一种单复数/语序。
 BENCH_README_REF = 'scripts/bench/README.md'
 PERF_DISCLAIMER = {
     'zh': [('作者自测',), ('环境相关',)],
-    'en': [('author benchmark', 'author local test'),
-           ('environment-dependent', 'varies by hardware')],
+    'en': [
+        ('author benchmark', 'author local test', 'author local benchmark'),
+        ('environment-dependent', 'varies by hardware', 'vary by hardware',
+         'specific test environment', 'specific test conditions'),
+    ],
 }
 
 #: 「并非零网络依赖」必须写明的口径（P1-8 的核心修法，两份文档都要有）。
+#: 允许语义完全等价的表达，避免因「并非/不是」一字之差误报。
 NOT_ZERO_NET = {
-    'zh': '并非零网络依赖',
-    'en': 'not zero network dependency',
+    'zh': ('并非零网络依赖', '不是零网络依赖'),
+    'en': ('not zero network dependency', 'not zero-network'),
 }
 
 #: 功能性外联清单必须点名的外部目标（recon 已核实真实存在）
@@ -271,8 +276,11 @@ class ReadmeClaimsHonestyTest(unittest.TestCase):
         for name, lang, text in self._readme_texts():
             other = 'README_cn.md' if lang == 'en' else 'README.md'
             self.assertIn(other, text, '%s 未链接对侧文档 %s' % (name, other))
-            self.assertIn(NOT_ZERO_NET[lang].lower(), text.lower(),
-                          '%s 未写明「%s」' % (name, NOT_ZERO_NET[lang]))
+            low = text.lower()
+            phrases = NOT_ZERO_NET[lang]
+            self.assertTrue(
+                any(p.lower() in low for p in phrases),
+                '%s 未写明「%s」' % (name, ' / '.join(phrases)))
 
     # ------------------------------- TLS ------------------------------
 

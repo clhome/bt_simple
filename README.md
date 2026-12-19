@@ -31,7 +31,7 @@ The entire codebase has undergone a comprehensive **5-dimension overhaul (Securi
 | --- | --- |
 | **🌐 Websites & Runtimes** | One-click deployment for OpenResty (up to 1.31.9.1 + online version sync), PHP 8.2+ security baseline, MySQL/MariaDB LTS, and Redis series; single-port (80/443) panel & site coexistence, 90-day free ACME SSL auto-renewal, and one-click site takeover/restore |
 | **🐳 Containers & Modern Stacks** | Docker Manager (live container CPU/RAM/Disk/Net & Disk I/O stats, visual Mirror accelerator & failover retries, storage breakdown & one-click data-root hot migration); built-in `uv` Python Multi-Version Manager, containerized PostgreSQL, and JDK Manager |
-| **🛡️ Defense-in-Depth Security** | Source-level backdoor audit, Ed25519 release signing, bcrypt passwords, enforced TLS 1.2+, ED25519 SSH keys, Web/SSH full-link login auditing; coupled with Yufeng OP Firewall 1.7.3 + F2B 1.3.0 kernel-level banning covering Java4Shell / Spring / PHP exploits |
+| **🛡️ Defense-in-Depth Security** | Source-level backdoor audit, Ed25519 release signing, bcrypt passwords, minimum TLS 1.2, ED25519 SSH keys, Web/SSH full-link login auditing; coupled with Yufeng OP Firewall 1.7.3 + F2B 1.3.0 kernel-level banning covering Java4Shell / Spring / PHP exploits |
 | **📊 Monitoring & Daily Ops** | Real-time & historical charts for CPU, Memory, GPU, Network Traffic, and Disk I/O; multi-tab drag-and-drop File Manager; modal-based Cron Jobs (cloud holiday/workday/trading-day schedules); Disk Cleaner with live `systemd-journald` config; WebSSH terminal |
 | **⚡ Ultra-Light & Seamless Migration** | Low resident memory, on-demand lazy loading + CDN/local fallback, non-blocking O(1) telemetry & incremental caching; seamless one-click migration and rollback from **Baota Panel (BT.CN)** and **mdserver-web** |
 
@@ -114,7 +114,7 @@ The entire codebase has undergone a comprehensive **5-dimension overhaul (Securi
 
 ## 🆕 Latest Updates
 
-> Performance percentages and speedup figures reflect **author local benchmarks under specific test conditions**; reproducible scripts are available in `scripts/bench/README.md`.
+> Performance percentages and speedup figures reflect **author benchmark** (author local test) results and are **environment-dependent** (varies by hardware and dataset size); reproducible scripts are available in `scripts/bench/README.md`.
 
 - **Full-Project 5-Dimension Overhaul (2026-12)**: Completed comprehensive P0/P1/P2 hardening across **Security, Reliability, Stability, Resource Footprint, and Efficiency**:
   - **Security**: Isolated plugin callback loading, Nginx/OpenResty config injection & redirect traversal fixes, audit/recycle-bin XSS escaping, CSRF enforcement under Basic Auth, trusted-proxy right-to-left `getClientIp`, SSRF blocking for `100.64.0.0/10`, `--` archive option-injection guards, and removal of CLI plaintext passwords in database/OpenResty plugins.
@@ -198,7 +198,7 @@ The panel **can be installed and run** on the following distributions, though kn
 
 #### Runtime Component Version Policies (LTS & Security Baseline)
 
-- **MySQL (LTS Only)**: Catalog retains **LTS** releases (`5.7` / `8.0` / `8.4` / `9.7`); EOL (5.5/5.6) and Innovation releases (8.2/8.3/9.0~9.4) are delisted. Existing installs receive a one-click **same-major LTS upgrade** (full `server/mysql` backup first, automatic rollback on start/check failure; cross-major upgrades refused). Guards: `testsuite/test_mysql_min_install_branch.py`, `testsuite/test_mysql_lts_upgrade.py`.
+- **MySQL (LTS Only)**: Catalog retains **LTS** releases (`5.7` / `8.0` / `8.4` / `9.7`); EOL (5.5/5.6) and Innovation releases (8.2/8.3/9.0~9.4) are delisted. Existing installs receive a one-click **same-major LTS upgrade** (full `/www/server/mysql` backup first, automatic rollback on start/check failure; cross-major upgrades refused). Guards: `testsuite/test_mysql_min_install_branch.py`, `testsuite/test_mysql_lts_upgrade.py`.
 - **MariaDB (LTS Only)**: Catalog retains **LTS** releases (`10.6` / `10.11` / `11.4` / `11.8`); Rolling releases are delisted with one-click nearest-LTS upgrades. `10.6` reached EOL on 2026-07-06 and prompts upgrading to `10.11`. Guard: `testsuite/test_mariadb_lts_upgrade.py`.
 - **Redis (3 Series with Auto Patch Resolution)**: Consolidated into **`7.2` (Recommended) / `8.2` (LTS) / `6.2` (Lightweight 512MB)**, dynamically resolved to the latest upstream patch via `web/core/redis_release_index.py` (12h cache + fallback). Same-major upgrades include backup & auto-rollback; downgrades and cross-major jumps are refused. Guard: `testsuite/test_redis_version_series.py`.
 - **PHP (Minimum 8.2 Security Baseline)**: To mitigate critical unpatched CVEs (e.g., CVE-2026-109618 / 109619), EOL branches below 8.2 (5.x / 7.x / 8.0 / 8.1) are delisted; only actively supported **`8.2` / `8.3` / `8.4` / `8.5`** are offered. Guards: `testsuite/test_php_cve_version_floor.py`, `testsuite/test_php_security_baseline.py`.

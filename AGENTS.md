@@ -90,4 +90,5 @@
   - **调度注册**：断言间隔用正则 `add_task\(<step>,\s*<INTERVAL>`，禁写死 `watchdog_scheduler.` 或连闭括号全等（`initial_delay=` 合法）；锁通道归属时明确断言 `patrol_scheduler`（慢速联网/巡检须在通道 3）并写明原因。
   - **模板静态资源**：只锁「凡引用的本地核心 JS/CSS 必带 `&t={{ asset_v(...) }}`」，不锁「某页面必引某文件」；减负删脚本时同步期望清单并写明依据（如 `site.js` 仅服务 `site.html`）。
   - **反射/插件加载**：`callback()` 走真实路径校验 + `spec_from_file_location` 独立加载；用例禁 patch `importlib.import_module`，须建真实临时插件目录 + `.py` 文件（模板见 `test_plugin_callback_fix._temp_plugin_dir`）。
+  - **文档与发布模板**：修改 `README.md` / `README_cn.md` / `RELEASE_TEMPLATE.md` 后，除 `--static` 外**必须同步运行** `test_readme_claims_honesty.py`、`test_docs_hygiene.py`、`test_delivery_engineering.py`、`test_edition_layering.py`。双语 README 须保持互链、声明非零网络依赖与「功能性外联清单」、性能数据附「作者自测 + 环境相关」免责并引用 `scripts/bench/README.md`、禁止夸大/易误导表述（如写“强制 TLS 1.2+ / forced TLS 1.2+”，应表述为开启面板 HTTPS 后约束最低 TLS 1.2）；文中提及服务器运行目录一律写绝对路径（如 `/www/server/mysql`），避免裸写相对路径被死链检查拦截。
   - **同步义务**：搬线程/换加载机制/加默认参数/删页面脚本重构须同提交同步守卫用例；门禁报红先判测试过时还是产品回退，前者改测试写清依据，后者改产品，**严禁删断言绕过**。
