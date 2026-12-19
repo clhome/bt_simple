@@ -9,6 +9,7 @@
 import os
 import re
 import sys
+import time
 import subprocess
 
 # 确保在 Windows 控制台或非 UTF-8 环境下输出中文不乱码
@@ -127,9 +128,31 @@ def update_app_version_file(new_version, original_content):
 
 
 def check_tag_exists(tag_name):
-    """检查指定 tag 是否已存在"""
+    """检查指定 tag 是否已存在于本地仓库"""
     res = run_git(["tag", "-l", tag_name])
     return bool(res.stdout.strip())
+
+
+def check_remote_tag_exists(tag_name, remote="origin"):
+    """检查指定 tag 是否已存在于远程仓库。
+
+    返回值:
+        True: 远端确认存在该 tag
+        False: 远端确认不存在该 tag
+        None: 网络异常或无法查询远端
+    """
+    ref = f"refs/tags/{tag_name}"
+    try:
+        res = run_git(
+            ["ls-remote", "--tags", remote, ref],
+            check=True,
+            capture=True,
+            print_on_error=False,
+        )
+        return bool((res.stdout or "").strip())
+    except (subprocess.CalledProcessError, OSError) as e:
+        print_warn(f"查询远端 Tag [{tag_name}] 状态失败: {format_git_error(e)}")
+        return None
 
 
 def get_git_status():
@@ -188,24 +211,86 @@ def create_release_tag(tag_name, commit_msg, tag_force=False):
     return True
 
 
-def push_release_to_origin(current_branch, tag_name, tag_force=False):
-    """直接推送当前分支与 Tag 到远程 origin，失败时打印原因并返回 False"""
-    tag_push_args = ["push", "origin", tag_name]
-    if tag_force:
-        tag_push_args.append("-f")
+def _run_git_push_with_retry(push_args, desc, max_retries=3):
+    """执行 git push 并在瞬时网络抖动时自动退避重试"""
+    last_err = None
+    for attempt in range(1, max_retries + 1):
+        try:
+            if attempt > 1:
+                wait_sec = attempt * 2
+                print_warn(f"{desc} 第 {attempt}/{max_retries} 次重试（等待 {wait_sec}s）...")
+                time.sleep(wait_sec)
+            run_git(push_args, capture=False, print_on_error=False)
+            return True, None
+        except (subprocess.CalledProcessError, OSError) as e:
+            last_err = e
+            if attempt < max_retries:
+                print_warn(f"{desc}失败 ({format_git_error(e)})，准备重试...")
+    return False, last_err
 
-    print_info(f"正在推送分支 {current_branch} 到 origin...")
-    try:
-        run_git(["push", "origin", current_branch], capture=False, print_on_error=False)
-        print_info(f"正在推送 Tag {tag_name} 到 origin...")
-        run_git(tag_push_args, capture=False, print_on_error=False)
-        print_success(f"分支与 Tag [{tag_name}] 已成功推送到远程仓库！")
-        return True
-    except (subprocess.CalledProcessError, OSError) as e:
-        print_error(f"推送到远程仓库失败 ({format_git_error(e)})，请检查网络或权限后手动推送:")
-        print(f"  git push origin {current_branch}")
-        print(f"  git push origin {'-f ' if tag_force else ''}{tag_name}")
+
+def push_release_to_origin(current_branch, tag_name, tag_force=False, max_retries=3):
+    """推送当前分支与 Tag 到远程 origin，并在推送后强制核验远端 Tag 是否落地。
+
+    非强制模式优先使用 `git push --atomic origin <branch> refs/tags/<tag>` 单次原子推送，
+    杜绝「分支推上去了、Tag 没推上去」导致 GitHub Actions 签名 Release 不触发的问题。
+    """
+    tag_ref = f"refs/tags/{tag_name}"
+
+    if not tag_force:
+        print_info(f"正在原子推送分支 {current_branch} 与 Tag {tag_name} 到 origin...")
+        ok, err = _run_git_push_with_retry(
+            ["push", "--atomic", "origin", current_branch, tag_ref],
+            f"原子推送 {current_branch} 与 {tag_name}",
+            max_retries=max_retries,
+        )
+        if not ok:
+            print_error(
+                f"推送到远程仓库失败 ({format_git_error(err)})，请检查网络或权限后手动推送:\n"
+                f"  git push --atomic origin {current_branch} {tag_ref}"
+            )
+            return False
+    else:
+        print_info(f"正在推送分支 {current_branch} 到 origin...")
+        ok, err = _run_git_push_with_retry(
+            ["push", "origin", current_branch],
+            f"推送分支 {current_branch}",
+            max_retries=max_retries,
+        )
+        if not ok:
+            print_error(
+                f"推送分支失败 ({format_git_error(err)})，请检查网络或权限后手动推送:\n"
+                f"  git push origin {current_branch}\n"
+                f"  git push origin -f {tag_ref}"
+            )
+            return False
+
+        print_info(f"正在强制推送 Tag {tag_name} 到 origin...")
+        ok, err = _run_git_push_with_retry(
+            ["push", "origin", "-f", tag_ref],
+            f"强制推送 Tag {tag_name}",
+            max_retries=max_retries,
+        )
+        if not ok:
+            print_error(
+                f"推送 Tag 失败 ({format_git_error(err)})，分支已推送但 Tag 未同步，请手动补推:\n"
+                f"  git push origin -f {tag_ref}"
+            )
+            return False
+
+    # 推送后强制核验远端是否确实存在该 Tag（fail-closed，防止静默丢 Tag）
+    print_info(f"正在核验远程仓库 origin 是否已收到 Tag [{tag_name}]...")
+    remote_ok = check_remote_tag_exists(tag_name)
+    if remote_ok is not True:
+        print_error(
+            f"未能确认远程仓库 origin 存在 Tag [{tag_name}]，GitHub Actions 签名 Release 可能未触发！\n"
+            f"请检查网络后手动补推 Tag:\n"
+            f"  git push origin {'-f ' if tag_force else ''}{tag_ref}"
+        )
         return False
+
+    print_success(f"分支与 Tag [{tag_name}] 已推送并经远端核验通过，GitHub Actions 将自动构建签名 Release！")
+    return True
 
 
 def main():
@@ -250,14 +335,32 @@ def main():
     print_info(f"对应 Git Tag: {COLOR_GREEN}{tag_name}{COLOR_RESET}")
     print_info(f"对应 Commit 消息: {COLOR_GREEN}{commit_msg}{COLOR_RESET}")
 
-    # 检查 tag 是否已经存在
+    # 检查 tag 是否已经存在（同时核对远端，支持「本地有 Tag 但远端未推送」一键补推）
+    skip_tag_create = False
     if check_tag_exists(tag_name):
-        print_warn(f"Tag [{tag_name}] 已经存在于本地仓库中！")
-        choice = input(f"是否继续对现有 HEAD 重新打/更新该 Tag? [y/N]: ").strip().lower()
-        if choice != "y":
-            print_info("已取消操作。")
-            return 0
-        tag_force = True
+        remote_exists = check_remote_tag_exists(tag_name)
+        if remote_exists is False:
+            print_warn(f"检测到本地已有 Tag [{tag_name}]，但远程仓库 origin 尚未收到该 Tag（未触发签名 Release）！")
+            print("请选择操作:")
+            print(f"  [1] 直接补推当前分支与现有 Tag [{tag_name}] 到 origin [推荐]")
+            print(f"  [2] 对当前 HEAD 重新打 Tag [{tag_name}] 并推送到 origin")
+            print("  [3] 取消")
+            choice = input("请输入选项 [1/2/3] (默认 1): ").strip() or "1"
+            if choice == "1":
+                skip_tag_create = True
+                tag_force = False
+            elif choice == "2":
+                tag_force = True
+            else:
+                print_info("已取消操作。")
+                return 0
+        else:
+            print_warn(f"Tag [{tag_name}] 已经存在于本地仓库中！")
+            choice = input("是否继续对现有 HEAD 重新打/更新该 Tag? [y/N]: ").strip().lower()
+            if choice != "y":
+                print_info("已取消操作。")
+                return 0
+            tag_force = True
     else:
         tag_force = False
 
@@ -316,7 +419,9 @@ def main():
         print_info("无需新的 Git commit (文件版本号未变动且无待暂存更改)。")
 
     # 4. 执行 Git Tag（失败则直接显示失败原因并终止，不做后续推送）
-    if not create_release_tag(tag_name, commit_msg, tag_force=tag_force):
+    if skip_tag_create:
+        print_info(f"复用本地已有 Tag [{tag_name}]，准备补推到远程仓库...")
+    elif not create_release_tag(tag_name, commit_msg, tag_force=tag_force):
         return 1
 
     # 5. Tag 创建成功后默认直接推送到远程，不再提示确认
